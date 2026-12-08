@@ -38,6 +38,28 @@ pip install langchain-permit
 
 Python 3.11 or newer is required. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
 
+## Upgrading from 0.1.x
+
+0.2.0 changes how several entry points behave. Each item gives the change, then what to do.
+
+- **Python 3.11 or newer is required.** 0.1.x allowed Python 3.9. Migration: run on Python 3.11 or newer.
+- **The Permit SDK 3.x is required** (`permit>=3.0.1,<4`); 0.1.x used 2.x. Migration: upgrade `permit` to 3.0.1 or newer.
+- **Fewer packages are installed.** `langchain-openai`, `langchain-chroma`, `chromadb`, `openai`, `tiktoken`, `unstructured`, `libmagic`, `python-dotenv`, `jwcrypto` and `langchain-tests` are no longer dependencies. Migration: install the ones your app imports, for example `pip install langchain-openai langchain-chroma`.
+- **`PermitSelfQueryRetriever` is async-only.** `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError` without searching. Migration: use `await retriever.ainvoke(query)`, `abatch`, `astream` or an async chain.
+- **`PermitSelfQueryRetriever` uses the vector store's LangChain self-query translator.** A store without one, such as FAISS, raises `ValueError` at construction. Migration: use a store that has one, such as Chroma, or pass your own `structured_query_translator`.
+- **The translators of 11 stores are refused.** Construction raises `ValueError` for MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB, Supabase, Redis, Timescale Vector, SAP HANA and Databricks Vector Search. Migration: pass a `structured_query_translator` of your own that builds the filter as nested dicts or objects; see "Construction errors" under PermitSelfQueryRetriever.
+- **`search_kwargs` may not set a key the translator writes**, such as `filter` with Chroma; construction raises `ValueError`. Migration: express that restriction in a custom `query_constructor` or through an option of the vector store.
+- **Every returned document must carry a permitted `id_field` value.** Otherwise the query raises `RuntimeError` and returns no documents. Migration: store each document's Permit resource instance key, as a string, under `id_field` (default `document_id`).
+- **`from_permit_client` takes only `permit_client` positionally, and does not call Permit.** The retriever fetches the user's permitted IDs at the start of each query, so a Permit error comes from the query. Migration: pass the other arguments by keyword, handle Permit errors around `ainvoke`, and drop any `initialize_allowed_ids()` call made before querying.
+- **`enable_limit=True` takes effect**: the chat model may set how many documents to return. Migration: leave `enable_limit` at `False` to keep the store's default number of results.
+- **`PermitSelfQueryRetriever.api_key` is a pydantic `SecretStr`.** The constructor still accepts a string. Migration: read the key with `retriever.api_key.get_secret_value()`.
+- **`PermitEnsembleRetriever` is not usable in this release**; it is being reworked. Migration: use `PermitSelfQueryRetriever`.
+- **JWT validation requires an `exp` claim.** Migration: issue tokens with an `exp` claim.
+- **`jwks_url` must use https**, or plain http to `localhost` or a loopback address. The rule is checked on the URL as `requests` sends it and on every redirect hop, and any other URL raises `ValueError`. Migration: serve the JWKS over https, or pass the key set as `jwks_json`.
+- **Each tool caches the JWKS for 5 minutes**, and a token with an unknown `kid` makes it fetch the JWKS again at most once every 30 seconds. Migration: publish a new signing key in the JWKS at least 30 seconds before issuing tokens signed with it, and create a new tool to stop accepting a removed key before the cached copy expires.
+- **`LangchainPermissionsCheckTool` requires a Permit client** and raises `ValueError` without one. Migration: pass `permit=Permit(...)`.
+- **A failed permission check returns a result instead of raising**: `{"allowed": False, "error": "<exception class name>"}`, with the exception logged at `ERROR` on the `langchain_permit.tools` logger. A denial is exactly `{"allowed": False}`, and `allowed` is `True` only when `check` returns exactly `True`. Migration: check the result for an `error` key instead of catching exceptions from the tool.
+
 ## Environment Variables
 
 ```bash
