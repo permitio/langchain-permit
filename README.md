@@ -1,6 +1,6 @@
 # LangChain Permit Integration
 
-Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](https://permit.io/) to add robust access control and permission logic to your LLM applications. This package offers:
+Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](https://permit.io/) to add access control and permission checks to your LLM applications. This package offers:
 
 - **LangChain Tools** for JWT validation and direct permission checks
 - **A LangChain retriever**, `PermitSelfQueryRetriever`, that searches only the documents your user is allowed to see
@@ -10,7 +10,7 @@ With this integration, you can:
 
 - Validate user tokens and ensure only authorized requests get access
 - Filter query results and documents by Permit’s policy logic (RBAC, ABAC, ReBAC)
-- Seamlessly embed Permit checks in a RAG pipeline or a chain/agent-based workflow
+- Embed Permit checks in a RAG pipeline or a chain/agent-based workflow
 
 ---
 
