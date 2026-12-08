@@ -235,6 +235,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     async def from_permit_client(
         cls,
         permit_client: Permit,
+        *,
         user: Dict[str, Any],
         resource_type: str,
         action: str,
@@ -243,6 +244,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         enable_limit: bool = False,
     ) -> "PermitSelfQueryRetriever":
         """Creates a retriever that fetches permissions with an existing Permit client.
+
+        Only ``permit_client`` may be passed positionally; pass the other arguments
+        by keyword.
 
         Args:
             permit_client: The Permit client to fetch the user's permissions with.

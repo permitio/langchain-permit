@@ -549,7 +549,7 @@ def test_validation_errors_do_not_echo_the_api_key(chroma):
 @pytest.mark.asyncio
 async def test_from_permit_client_restricts_search_to_permitted_ids(chroma, searches):
     retriever = await PermitSelfQueryRetriever.from_permit_client(
-        permit_client=cast(Permit, FakePermit(["d1"])),
+        cast(Permit, FakePermit(["d1"])),
         user={"key": "user-1"},
         resource_type=RESOURCE_TYPE,
         action=ACTION,
@@ -561,6 +561,21 @@ async def test_from_permit_client_restricts_search_to_permitted_ids(chroma, sear
     await retriever.ainvoke("cats")
 
     assert searches == [{"filter": {"document_id": {"$eq": "d1"}}}]
+
+
+@pytest.mark.asyncio
+async def test_from_permit_client_takes_only_the_client_positionally(chroma):
+    from_permit_client: Any = PermitSelfQueryRetriever.from_permit_client
+
+    with pytest.raises(TypeError, match="positional argument"):
+        await from_permit_client(
+            cast(Permit, FakePermit(["d1"])),
+            {"key": "user-1"},
+            RESOURCE_TYPE,
+            ACTION,
+            FakeListLLM(responses=["unused"]),
+            chroma,
+        )
 
 
 NO_FILTER_ANSWER = '```json\n{"query": "cats", "filter": "NO_FILTER"}\n```'
