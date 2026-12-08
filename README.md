@@ -324,6 +324,15 @@ For these stores, pass a `structured_query_translator` of your own that builds t
 
 `search_kwargs` sets a key that the translator writes on every query to restrict the search to the permitted documents, such as `filter` with Chroma. The permission filter would replace that value, so express the restriction in a custom `query_constructor` or through an option of the vector store instead.
 
+`search_kwargs` sets a key that makes the store ignore or replace the permission filter. The retriever checks these keys when the translator is LangChain's OpenSearch or Elasticsearch translator, or a subclass of one:
+
+| Store | Keys | Why the key is refused |
+| --- | --- | --- |
+| OpenSearch | `boolean_filter`, `efficient_filter`, `lucene_filter` | With one of these set, `OpenSearchVectorSearch` ignores its `filter` argument, which holds the permission filter. |
+| Elasticsearch | `custom_query` | The function replaces the query body that holds the permission filter. |
+
+Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `lambda_mult`, `score_threshold` or Pinecone's `namespace`, are accepted. To narrow the search with a condition of your own, add it to the structured filter with a custom `query_constructor`.
+
 #### Query errors
 
 - If the store returns a document whose `id_field` metadata is missing or is not one of the user's permitted keys, the query raises `RuntimeError` and returns no documents. The message gives the number of such documents and the store type, not their contents or IDs.

@@ -104,6 +104,40 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
     }
 
 
+def _search_kwargs_that_drop_the_filter() -> Dict[Type[Visitor], Dict[str, str]]:
+    """Maps builtin translators to the ``search_kwargs`` keys that drop their filter.
+
+    Each translator writes the permission filter into one search argument. With
+    these keys set, the stores that use the translator ignore or replace that
+    argument, so the search may run without the permission filter. Keys that only
+    narrow the search or tune its ranking are not listed.
+    """
+    from langchain_community.query_constructors.elasticsearch import (
+        ElasticsearchTranslator,
+    )
+    from langchain_community.query_constructors.opensearch import (
+        OpenSearchTranslator,
+    )
+
+    ignores_filter = (
+        "makes OpenSearchVectorSearch ignore the 'filter' argument that holds the "
+        "permission filter"
+    )
+    return {
+        OpenSearchTranslator: {
+            "boolean_filter": ignores_filter,
+            "efficient_filter": ignores_filter,
+            "lucene_filter": ignores_filter,
+        },
+        ElasticsearchTranslator: {
+            "custom_query": (
+                "lets a function replace the Elasticsearch query body that holds "
+                "the permission filter"
+            ),
+        },
+    }
+
+
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     """Self-query retriever that only searches the documents the user may access.
 
@@ -121,9 +155,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     by field name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent
     VectorDB, Supabase, Redis, Timescale Vector, SAP HANA, Databricks Vector Search
     and Weaviate. Pass a ``structured_query_translator`` of your own for those
-    stores. It also raises
-    ``ValueError`` if ``search_kwargs`` sets a key the translator writes on every
-    query, such as ``filter``, because the permission filter would replace it.
+    stores. It also raises ``ValueError`` if ``search_kwargs`` sets a key the
+    translator writes on every query, such as ``filter``, because the permission
+    filter would replace it, or a key that makes the store ignore or replace the
+    permission filter: ``boolean_filter``, ``efficient_filter`` or ``lucene_filter``
+    with OpenSearch, and ``custom_query`` with Elasticsearch.
 
     The default query constructor offers the LLM the ``id_field`` and
     ``resource_type`` attributes and the comparators and operators the translator
@@ -207,6 +243,24 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
                 "restriction through the structured filter instead (a custom "
                 "query_constructor), or through an option of the vector store."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_search_kwargs_that_drop_the_permission_filter(self) -> Self:
+        translator = self.structured_query_translator
+        for translator_type, reasons in _search_kwargs_that_drop_the_filter().items():
+            if not isinstance(translator, translator_type):
+                continue
+            dropping = sorted(set(reasons) & set(self.search_kwargs))
+            if dropping:
+                key = dropping[0]
+                raise ValueError(
+                    f"search_kwargs sets {key!r}, which {reasons[key]}, so the "
+                    "search may run without the filter on the user's permitted IDs. "
+                    "Remove it from search_kwargs; to narrow the search further, add "
+                    "the condition to the structured filter (a custom "
+                    "query_constructor)."
+                )
         return self
 
     def __init__(self, **data):

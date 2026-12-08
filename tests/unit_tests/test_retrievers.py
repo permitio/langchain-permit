@@ -25,7 +25,11 @@ from langchain_community.query_constructors.timescalevector import (
 )
 from langchain_community.query_constructors.vectara import VectaraTranslator
 from langchain_community.query_constructors.weaviate import WeaviateTranslator
-from langchain_community.vectorstores import Chroma
+from langchain_community.vectorstores import (
+    Chroma,
+    ElasticsearchStore,
+    OpenSearchVectorSearch,
+)
 from langchain_community.vectorstores.redis.schema import RedisModel
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
@@ -41,6 +45,7 @@ from langchain_core.structured_query import (
     StructuredQuery,
     Visitor,
 )
+from langchain_core.vectorstores import VectorStore
 from permit import Permit
 from pydantic import ValidationError
 
@@ -150,7 +155,7 @@ def query_constructor(
 
 
 def make_retriever(
-    store: Chroma,
+    store: VectorStore,
     permitted_ids: Optional[List[str]],
     **overrides: Any,
 ) -> PermitSelfQueryRetriever:
@@ -311,6 +316,34 @@ def test_search_kwargs_key_the_translator_writes_is_refused(chroma, translator, 
 
     with pytest.raises(ValueError, match=f"search_kwargs sets '{key}'"):
         make_retriever(chroma, ["d1"], **overrides)
+
+
+@pytest.mark.parametrize(
+    ("store_type", "key"),
+    [
+        (OpenSearchVectorSearch, "boolean_filter"),
+        (OpenSearchVectorSearch, "efficient_filter"),
+        (OpenSearchVectorSearch, "lucene_filter"),
+        (ElasticsearchStore, "custom_query"),
+    ],
+)
+def test_search_kwargs_key_that_makes_the_store_drop_the_filter_is_refused(
+    store_type, key
+):
+    # The real store class, so LangChain picks its builtin translator.
+    store = object.__new__(store_type)
+
+    with pytest.raises(ValueError, match=f"search_kwargs sets '{key}', which"):
+        make_retriever(store, ["d1"], search_kwargs={key: {"term": {"a": "b"}}})
+
+
+def test_search_kwargs_that_narrow_an_opensearch_search_are_accepted():
+    store = object.__new__(OpenSearchVectorSearch)
+    search_kwargs = {"k": 3, "score_threshold": 0.5, "subquery_clause": "should"}
+
+    retriever = make_retriever(store, ["d1"], search_kwargs=search_kwargs)
+
+    assert retriever.search_kwargs == search_kwargs
 
 
 @pytest.mark.asyncio
