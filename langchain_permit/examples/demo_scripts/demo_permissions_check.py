@@ -5,9 +5,9 @@ Environment variables:
     PERMIT_PDP_URL  URL of your PDP (optional; when unset, the Permit SDK's default,
                     http://localhost:7766, is used)
 
-The tool returns {"allowed": False} both when Permit denies the action and when the
-check fails, for example because the PDP is unreachable. A failed check is logged as a
-warning.
+The tool returns {"allowed": False} when Permit denies the action. When the check
+fails, for example because the PDP is unreachable, it returns {"allowed": False,
+"error": "<exception class name>"} and logs the exception at ERROR level.
 """
 
 # The demo prints its results.
@@ -57,14 +57,16 @@ async def main():
     result = await permissions_checker.ainvoke(
         {"user": user, "action": DEFAULT_ACTION, "resource": resource}
     )
+    target = f"{RESOURCE_TYPE} {resource['key']}"
     if result["allowed"]:
-        target = f"{RESOURCE_TYPE} {resource['key']}"
         print(f"✅ Allowed: {user['key']} may {DEFAULT_ACTION} {target}")
-    else:
+    elif "error" in result:
         print(
-            "❌ Not allowed: Permit denied the action, or the check failed "
-            "(a failed check is logged as a warning)."
+            f"❌ Not allowed: the check failed ({result['error']}); "
+            "see the logged exception."
         )
+    else:
+        print(f"❌ Denied: Permit does not let {user['key']} {DEFAULT_ACTION} {target}")
 
 
 if __name__ == "__main__":
