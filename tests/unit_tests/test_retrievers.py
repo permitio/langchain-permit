@@ -14,6 +14,7 @@ from langchain_community.query_constructors.mongodb_atlas import (
     MongoDBAtlasTranslator,
 )
 from langchain_community.query_constructors.myscale import MyScaleTranslator
+from langchain_community.query_constructors.opensearch import OpenSearchTranslator
 from langchain_community.query_constructors.pinecone import PineconeTranslator
 from langchain_community.query_constructors.redis import RedisTranslator
 from langchain_community.query_constructors.supabase import SupabaseVectorTranslator
@@ -40,7 +41,6 @@ from langchain_core.structured_query import (
     Comparator,
     Comparison,
     FilterDirective,
-    Operation,
     Operator,
     StructuredQuery,
     Visitor,
@@ -263,6 +263,10 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
     assert "another user's text" not in str(error.value)
 
 
+class SubclassOfARefusedTranslator(MyScaleTranslator):
+    pass
+
+
 @pytest.mark.parametrize(
     "translator",
     [
@@ -281,27 +285,16 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
         ),
         DatabricksVectorSearchTranslator,
         WeaviateTranslator,
+        SubclassOfARefusedTranslator,
     ],
 )
 def test_translator_that_cannot_keep_the_permission_filter_is_refused(
     chroma, translator
 ):
-    llm_or = Operation(
-        operator=Operator.OR,
-        arguments=[
-            Comparison(comparator=Comparator.EQ, attribute="topic", value="finance"),
-            Comparison(comparator=Comparator.EQ, attribute="topic", value="hr"),
-        ],
-    )
     unsafe: Visitor = translator()
 
     with pytest.raises(ValueError, match=f"cannot use {type(unsafe).__name__} with"):
-        make_retriever(
-            chroma,
-            ["d1"],
-            structured_query_translator=unsafe,
-            query_constructor=query_constructor(filter=llm_or),
-        )
+        make_retriever(chroma, ["d1"], structured_query_translator=unsafe)
 
 
 @pytest.mark.parametrize(
@@ -335,6 +328,22 @@ def test_search_kwargs_key_that_makes_the_store_drop_the_filter_is_refused(
 
     with pytest.raises(ValueError, match=f"search_kwargs sets '{key}', which"):
         make_retriever(store, ["d1"], search_kwargs={key: {"term": {"a": "b"}}})
+
+
+class SubclassOfOpenSearchTranslator(OpenSearchTranslator):
+    pass
+
+
+def test_search_kwargs_check_covers_subclasses_of_the_translator():
+    store = object.__new__(OpenSearchVectorSearch)
+
+    with pytest.raises(ValueError, match="search_kwargs sets 'boolean_filter', which"):
+        make_retriever(
+            store,
+            ["d1"],
+            structured_query_translator=SubclassOfOpenSearchTranslator(),
+            search_kwargs={"boolean_filter": {"term": {"a": "b"}}},
+        )
 
 
 def test_search_kwargs_that_narrow_an_opensearch_search_are_accepted():
