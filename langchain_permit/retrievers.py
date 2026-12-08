@@ -249,17 +249,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         if not self._allowed_ids:
             return []
 
-        try:
-            docs = await super()._aget_relevant_documents(
-                query, run_manager=run_manager, **kwargs
-            )
-
-            run_manager.on_retriever_end(docs)
-            return docs
-
-        except Exception as e:
-            run_manager.on_retriever_error(f"{e.__class__.__name__}: {str(e)}")
-            raise
+        return await super()._aget_relevant_documents(
+            query, run_manager=run_manager, **kwargs
+        )
 
     async def invoke(self, query: str, **kwargs: Any) -> List[Document]:
         return await self._aget_relevant_documents(
