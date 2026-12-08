@@ -44,13 +44,6 @@ select = ["E", "F", "I", "T201"]
 [tool.coverage.run]
 omit = ["tests/*"]
 
-[tool.pytest.ini_options]
-addopts = "--strict-markers --strict-config --durations=5"
-markers = [
-    "compile: mark placeholder test used to compile integration tests without running them",
-]
-asyncio_mode = "auto"
-
 [tool.poetry.group.test]
 optional = true
 
