@@ -89,8 +89,7 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
         VectaraTranslator: unescaped,
         RedisTranslator: "puts text values into a Redis query string without escaping",
         TimescaleVectorTranslator: (
-            "lets the timescale_vector client put field names into SQL without "
-            "escaping"
+            "lets the timescale_vector client put field names into SQL without escaping"
         ),
         HanaTranslator: "lets HanaDB put field names into SQL without escaping",
         DatabricksVectorSearchTranslator: (
@@ -451,7 +450,8 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
     def validate_api_key(cls, v):
         if not v:
             raise ValueError(
-                "PERMIT_API_KEY must be provided either through environment variable or directly"
+                "PERMIT_API_KEY must be provided either through environment variable "
+                "or directly"
             )
         return v
 
