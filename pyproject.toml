@@ -80,7 +80,7 @@ codespell = "^2.4.3"
 [tool.poetry.group.test_integration.dependencies]
 
 [tool.poetry.group.lint.dependencies]
-ruff = "^0.5"
+ruff = "^0.17.6"
 
 [tool.poetry.group.typing.dependencies]
-mypy = "^1.10"
+mypy = "^2.4.1"
