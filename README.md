@@ -3,7 +3,7 @@
 Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](https://permit.io/) to add robust access control and permission logic to your LLM applications. This package offers:
 
 - **LangChain Tools** for JWT validation and direct permission checks
-- **LangChain Retrievers** that automatically filter or retrieve only the documents your user is allowed to see (Self Query + Ensemble)
+- **A LangChain retriever**, `PermitSelfQueryRetriever`, that searches only the documents your user is allowed to see
 - Simple examples and demos to showcase usage
 
 With this integration, you can:
@@ -26,7 +26,7 @@ With this integration, you can:
    A self-querying retriever that uses an LLM to parse a user’s natural language query, asks Permit which documents the user may access, and restricts the vector store search to those documents.
 
 4. **PermitEnsembleRetriever**  
-   Combines multiple underlying retrievers (like BM25 + vector) and then calls Permit to filter out unauthorized results.
+   `PermitEnsembleRetriever` is not usable in this release; it is being reworked. Use `PermitSelfQueryRetriever`.
 
 ---
 
@@ -260,52 +260,7 @@ See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query
 
 ### PermitEnsembleRetriever
 
-This retriever leverages EnsembleRetriever from LangChain, merging multiple child retrievers, and then uses Permit to filter out any unauthorized docs.
-
-The example uses FAISS and OpenAI embeddings: `pip install langchain-permit faiss-cpu langchain-openai`.
-
-```python
-import os
-import asyncio
-from langchain_core.documents import Document
-from langchain_community.vectorstores import FAISS
-from langchain_openai import OpenAIEmbeddings
-from langchain_permit.retrievers import PermitEnsembleRetriever
-
-async def main():
-    # Sample documents
-    texts = [
-        ("doc_a", "Cats are wonderful creatures..."),
-        ("doc_b", "Dogs are quite loyal..."),
-    ]
-    docs = [Document(page_content=txt, metadata={"id": idx}) for (idx, txt) in texts]
-
-    # Vector store
-    embeddings = OpenAIEmbeddings()
-    vectorstore = FAISS.from_documents(docs, embedding=embeddings)
-    vector_retriever = vectorstore.as_retriever(search_kwargs={"k": 2})
-
-    # Ensemble with just one child retriever for simplicity
-    ensemble_retriever = PermitEnsembleRetriever(
-        api_key=os.getenv("PERMIT_API_KEY", ""),
-        pdp_url=os.getenv("PERMIT_PDP_URL"),
-        user="user_abc",
-        action="view",
-        resource_type="my_resource",
-        retrievers=[vector_retriever],  # Or pass multiple retrievers
-    )
-
-    query = "tell me about cats"
-    results = await ensemble_retriever.ainvoke(query)
-
-    for i, doc in enumerate(results, start=1):
-        print(f"{i}. {doc.metadata.get('id')}: {doc.page_content}")
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
-Check out `langchain_permit/examples/demo_scripts/demo_ensemble.py` for a more complete version.
+`PermitEnsembleRetriever` is not usable in this release; it is being reworked. Use `PermitSelfQueryRetriever`.
 
 ## Requirements
 
