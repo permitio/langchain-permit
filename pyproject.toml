@@ -24,7 +24,8 @@ python = ">=3.11,<4.0"
 langchain-core = "^0.3.85"
 # Floor for CVE-2026-45134.
 langchain = "^0.3.30"
-# Floor for CVE-2025-6984.
+# Required at runtime: self-query retrievers take their vector store translators from
+# langchain_community.query_constructors. Floor for CVE-2025-6984.
 langchain-community = "^0.3.27"
 # Not imported directly; a floor on the version LangChain pulls in (CVE-2025-6985).
 langchain-text-splitters = "^0.3.11"
