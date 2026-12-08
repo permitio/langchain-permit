@@ -1,5 +1,8 @@
-import os
+# The demo prints its results.
+# ruff: noqa: T201
+
 import asyncio
+import os
 
 from langchain_permit.tools import LangchainJWTValidationTool
 
@@ -7,14 +10,12 @@ from langchain_permit.tools import LangchainJWTValidationTool
 TEST_JWT_TOKEN = os.getenv("TEST_JWT_TOKEN")
 JWKS_URL = os.getenv("JWKS_URL", "")
 
+
 async def main():
-    
     print("Test Token JWt =====>", JWKS_URL)
     # 1. Initialize the JWT validation tool
-    jwt_validator = LangchainJWTValidationTool(
-        jwks_url=JWKS_URL
-    )
-    
+    jwt_validator = LangchainJWTValidationTool(jwks_url=JWKS_URL)
+
     # 2. Validate the token
     try:
         # _arun calls the async JWT validation logic
