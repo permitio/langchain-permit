@@ -245,10 +245,16 @@ class LangchainPermissionsCheckTool(BaseTool):
         *,
         run_manager: Optional[AsyncCallbackManagerForToolRun] = None,
     ) -> Dict[str, bool]:
-        """Run the permission check with the async or the blocking Permit client."""
+        """Run the permission check with the async or the blocking Permit client.
+
+        check() is called in a worker thread, so a blocking client's PDP call never
+        holds up the event loop. An async client's check() only creates a coroutine
+        there, which is then awaited on the loop.
+        """
         validated_user, validated_resource = self._validate_inputs(user, resource)
         try:
-            decision = self.permit.check(
+            decision = await asyncio.to_thread(
+                self.permit.check,
                 user=validated_user,
                 action=action,
                 resource=validated_resource,

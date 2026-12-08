@@ -1,5 +1,6 @@
 """Behavior tests for the LangChain tools."""
 
+import asyncio
 import json
 import logging
 import threading
@@ -156,6 +157,31 @@ def test_permission_check_works_with_the_blocking_permit_client(allowed: bool) -
     tool = LangchainPermissionsCheckTool(permit=client)
 
     assert tool.invoke(_check_input()) == {"allowed": allowed}
+
+
+@pytest.mark.asyncio
+async def test_permission_check_ainvoke_runs_a_blocking_client_off_the_loop() -> None:
+    check_started = threading.Event()
+    loop_ran_during_check = threading.Event()
+
+    def blocking_check(**query: Any) -> bool:
+        check_started.set()
+        return loop_ran_during_check.wait(timeout=2)
+
+    async def run_while_the_check_blocks() -> None:
+        while not check_started.is_set():
+            await asyncio.sleep(0.001)
+        loop_ran_during_check.set()
+
+    client = create_autospec(BlockingPermit, instance=True)
+    client.check.side_effect = blocking_check
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    other_task = asyncio.create_task(run_while_the_check_blocks())
+    result = await tool.ainvoke(_check_input())
+    await other_task
+
+    assert result == {"allowed": True}
 
 
 def test_permission_check_sends_the_validated_query_to_permit() -> None:
