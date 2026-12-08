@@ -1,14 +1,21 @@
 """LangchainPermit tools."""
 
 import asyncio
-from typing import Any, Dict, Optional, Type, Union
+import inspect
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Coroutine, Dict, Optional, Type, TypeVar, Union
 
-from langchain_core.callbacks import CallbackManagerForToolRun
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForToolRun,
+    CallbackManagerForToolRun,
+)
 from langchain_core.tools import BaseTool
 from permit import Permit
 from pydantic import BaseModel, ConfigDict, Field
 
 from langchain_permit.validator import JWTValidator
+
+T = TypeVar("T")
 
 
 class LangchainJWTValidationToolInput(BaseModel):
@@ -202,20 +209,8 @@ class LangchainPermissionsCheckTool(BaseTool):
         *,
         run_manager: Optional[CallbackManagerForToolRun] = None,
     ) -> Dict[str, bool]:
-        """Run permission check using the Permit client."""
-        validated_user, validated_resource = self._validate_inputs(user, resource)
-
-        check_params = {
-            "user": validated_user,
-            "action": action,
-            "resource": validated_resource,
-        }
-
-        if context:
-            check_params["context"] = context
-
-        allowed = asyncio.run(self.permit.check(**check_params))
-        return {"allowed": allowed}
+        """Run the permission check from synchronous code."""
+        return _run_coroutine(self._arun(user, action, resource, context))
 
     async def _arun(
         self,
@@ -224,19 +219,31 @@ class LangchainPermissionsCheckTool(BaseTool):
         resource: Union[str, Dict[str, Any]],
         context: Optional[Dict[str, Any]] = None,
         *,
-        run_manager: Optional[CallbackManagerForToolRun] = None,
-    ) -> bool:
-        """Asynchronous run method."""
+        run_manager: Optional[AsyncCallbackManagerForToolRun] = None,
+    ) -> Dict[str, bool]:
+        """Run the permission check with the async or the blocking Permit client."""
         validated_user, validated_resource = self._validate_inputs(user, resource)
+        decision = self.permit.check(
+            user=validated_user,
+            action=action,
+            resource=validated_resource,
+            context=context,
+        )
+        if inspect.isawaitable(decision):
+            decision = await decision
+        return {"allowed": decision}
 
-        check_params = {
-            "user": validated_user,
-            "action": action,
-            "resource": validated_resource,
-        }
 
-        if context:
-            check_params["context"] = context
+def _run_coroutine(coroutine: Coroutine[Any, Any, T]) -> T:
+    """Run a coroutine to completion from synchronous code.
 
-        allowed = await self.permit.check(**check_params)
-        return {"allowed": allowed}
+    asyncio.run() refuses to start in a thread that already runs an event loop, as
+    in Jupyter or an async web framework; the coroutine then runs on a loop of its
+    own in a worker thread.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(lambda: asyncio.run(coroutine)).result()

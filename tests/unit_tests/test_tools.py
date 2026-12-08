@@ -4,14 +4,20 @@ import json
 import threading
 import time
 from typing import Any, Dict
+from unittest.mock import MagicMock, create_autospec
 
 import jwt
 import pytest
 import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
+from permit import Permit
+from permit.sync import Permit as BlockingPermit
 
-from langchain_permit.tools import LangchainJWTValidationTool
+from langchain_permit.tools import (
+    LangchainJWTValidationTool,
+    LangchainPermissionsCheckTool,
+)
 
 KID = "key-1"
 SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -108,3 +114,115 @@ def test_jwt_tool_repr_does_not_show_its_token() -> None:
 
     assert token not in repr(tool)
     assert token.split(".")[2] not in repr(tool)
+
+
+def _permit_client(allowed: Any = True) -> MagicMock:
+    client = create_autospec(Permit, instance=True)
+    client.check.return_value = allowed
+    return client
+
+
+def _check_input(**overrides: Any) -> Dict[str, Any]:
+    tool_input: Dict[str, Any] = {
+        "user": "user-1",
+        "action": "read",
+        "resource": "document",
+    }
+    tool_input.update(overrides)
+    return tool_input
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_permission_check_invoke_returns_the_pdp_decision(allowed: bool) -> None:
+    tool = LangchainPermissionsCheckTool(permit=_permit_client(allowed))
+
+    assert tool.invoke(_check_input()) == {"allowed": allowed}
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.asyncio
+async def test_permission_check_ainvoke_returns_the_pdp_decision(allowed: bool) -> None:
+    tool = LangchainPermissionsCheckTool(permit=_permit_client(allowed))
+
+    assert await tool.ainvoke(_check_input()) == {"allowed": allowed}
+
+
+@pytest.mark.asyncio
+async def test_permission_check_invoke_works_inside_a_running_event_loop() -> None:
+    tool = LangchainPermissionsCheckTool(permit=_permit_client(True))
+
+    assert tool.invoke(_check_input()) == {"allowed": True}
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_permission_check_works_with_the_blocking_permit_client(allowed: bool) -> None:
+    client = create_autospec(BlockingPermit, instance=True)
+    client.check.return_value = allowed
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    assert tool.invoke(_check_input()) == {"allowed": allowed}
+
+
+def test_permission_check_sends_the_validated_query_to_permit() -> None:
+    client = _permit_client(True)
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    tool.invoke(
+        _check_input(
+            user={
+                "key": "user-1",
+                "firstName": "Ann",
+                "email": "ann@example.com",
+                "attributes": {"department": "finance"},
+            },
+            resource={"type": "document", "key": "doc-1", "tenant": "acme"},
+            context={"ip": "10.0.0.1"},
+        )
+    )
+
+    client.check.assert_called_once_with(
+        user={
+            "key": "user-1",
+            "firstName": "Ann",
+            "email": "ann@example.com",
+            "attributes": {"department": "finance"},
+        },
+        action="read",
+        resource={"type": "document", "key": "doc-1", "tenant": "acme"},
+        context={"ip": "10.0.0.1"},
+    )
+
+
+def test_permission_check_drops_user_and_resource_fields_it_does_not_define() -> None:
+    client = _permit_client(True)
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    tool.invoke(
+        _check_input(
+            user={"key": "user-1", "roles": [{"role": "admin", "tenant": "acme"}]},
+            resource={"type": "document", "id": "doc-1", "context": {"x": 1}},
+        )
+    )
+
+    sent = client.check.call_args.kwargs
+    assert sent["user"] == {"key": "user-1"}
+    assert sent["resource"] == {"type": "document"}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"user": {"firstName": "no key"}},
+        {"user": {"key": 123}},
+        {"resource": {"key": "no type"}},
+    ],
+)
+def test_permission_check_rejects_a_malformed_user_or_resource(
+    overrides: Dict[str, Any],
+) -> None:
+    client = _permit_client(True)
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    with pytest.raises(ValueError, match="Invalid"):
+        tool.invoke(_check_input(**overrides))
+    client.check.assert_not_called()
