@@ -4,7 +4,7 @@ Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](http
 
 - **LangChain Tools** for JWT validation and direct permission checks
 - **A LangChain retriever**, `PermitSelfQueryRetriever`, that searches only the documents your user is allowed to see
-- Simple examples and demos to showcase usage
+- Demo scripts in this repository, which are not included in the installed package
 
 With this integration, you can:
 
@@ -36,17 +36,17 @@ With this integration, you can:
 pip install langchain-permit
 ```
 
-Python 3.11 or newer is required. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
+Python 3.11 to 3.13 is required: `langchain` 0.3, which this release uses, fails to import on Python 3.14 and newer. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
 
 ## Upgrading from 0.1.x
 
 0.2.0 changes how several entry points behave. Each item gives the change, then what to do.
 
-- **Python 3.11 or newer is required.** 0.1.x allowed Python 3.9. Migration: run on Python 3.11 or newer.
+- **Python 3.11 to 3.13 is required.** 0.1.x allowed Python 3.9. Migration: run on Python 3.11, 3.12 or 3.13.
 - **The Permit SDK 3.x is required** (`permit>=3.0.1,<4`); 0.1.x used 2.x. Migration: upgrade `permit` to 3.0.1 or newer.
 - **Fewer packages are installed.** `langchain-openai`, `langchain-chroma`, `chromadb`, `openai`, `tiktoken`, `unstructured`, `libmagic`, `python-dotenv`, `jwcrypto` and `langchain-tests` are no longer dependencies. Migration: install the ones your app imports, for example `pip install langchain-openai langchain-chroma`.
-- **`PermitSelfQueryRetriever` is async-only.** `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError` without searching. Migration: use `await retriever.ainvoke(query)`, `abatch`, `astream` or an async chain.
-- **`PermitSelfQueryRetriever` uses the vector store's LangChain self-query translator.** A store without one, such as FAISS, raises `ValueError` at construction. Migration: use a store that has one, such as Chroma, or pass your own `structured_query_translator`.
+- **`PermitSelfQueryRetriever.invoke` is no longer a coroutine.** In 0.1.x, `await retriever.invoke(query)` ran the query. `invoke` is now LangChain's synchronous method and, like `batch`, `stream` and `get_relevant_documents`, raises `NotImplementedError` without searching. Migration: use `await retriever.ainvoke(query)`, `abatch`, `astream` or an async chain.
+- **A `structured_query_translator` you pass must subclass `langchain_core.structured_query.Visitor`.** Any other object raises `ValueError` at construction. Migration: subclass `Visitor`, or use one of LangChain's translators, such as `ChromaTranslator`.
 - **The translators of 11 stores are refused.** Construction raises `ValueError` for MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB, Supabase, Redis, Timescale Vector, SAP HANA and Databricks Vector Search. Migration: pass a `structured_query_translator` of your own that builds the filter as nested dicts or objects; see "Construction errors" under PermitSelfQueryRetriever.
 - **`search_kwargs` may not set a key the translator writes**, such as `filter` with Chroma; construction raises `ValueError`. Migration: express that restriction in a custom `query_constructor` or through an option of the vector store.
 - **Every returned document must carry a permitted `id_field` value.** Otherwise the query raises `RuntimeError` and returns no documents. Migration: store each document's Permit resource instance key, as a string, under `id_field` (default `document_id`).
@@ -69,7 +69,7 @@ JWKS_URL=http://localhost:3458/.well-known/jwks.json  # For JWT validation
 OPENAI_API_KEY=sk-...                 # If using OpenAI embeddings or chat models
 ```
 
-The demo scripts in `langchain_permit/examples/demo_scripts/` read these variables; the JWT demo also reads `TEST_JWT_TOKEN`, and the SelfQuery demo reads `OPENAI_CHAT_MODEL` (default `gpt-6-luna`).
+The demo scripts in this repository's `langchain_permit/examples/demo_scripts/` folder read these variables; the JWT demo also reads `TEST_JWT_TOKEN`, and the SelfQuery demo reads `OPENAI_CHAT_MODEL` (default `gpt-6-luna`).
 
 For usage, you’ll want to confirm your PDP is running, or you have Permit.io set up to match your policy configuration (resource types, roles, etc.). See [Permit Docs](https://docs.permit.io/concepts/pdp/overview/) for more on setting up the PDP container and writing policy rules.
 
@@ -153,7 +153,7 @@ except ValueError as e:
 ### Notes
 
 - **JWKS Requirement**: You must provide either a `jwks_url` or `jwks_json` when initializing the tool. The JWKS must contain a key matching the token's `kid` for `validate` to work.
-- **JWKS URL**: `jwks_url` must use `https`. Plain `http` is accepted only for `localhost` or a loopback address (`127.0.0.0/8` or `::1`). The rule is checked on the URL as `requests` will send it. Any other URL raises `ValueError` when the tool is created, with the message `jwks_url must be a valid https URL; plain http is allowed only for localhost and loopback addresses`. The same rule applies to every redirect hop when the JWKS is fetched: a fetch that passes through any other URL fails with `ValueError: jwks_url redirected to a URL that is neither https nor plain http to localhost or a loopback address`.
+- **JWKS URL**: `jwks_url` must use `https`. Plain `http` is accepted only for `localhost` or a loopback address (`127.0.0.0/8` or `::1`). The rule is checked on the URL as `requests` will send it. Any other URL raises `ValueError` when the tool is created, with the message `jwks_url must be a valid https URL; plain http is allowed only for localhost and loopback addresses`. The same rule applies to every redirect hop when the JWKS is fetched: a fetch whose redirects pass through any other URL raises `ValueError` with the message `jwks_url redirected to a URL that is neither https nor plain http to localhost or a loopback address`, or with `Failed to fetch the JWKS: <exception class name>` when the request to that URL fails.
 - **JWKS Cache**: The tool fetches the JWKS with a 10-second timeout and caches it for 5 minutes. A token whose `kid` is not in the cached copy makes the tool fetch the JWKS again, at most once every 30 seconds; until then, such a token fails validation without a fetch. A key removed from the JWKS keeps validating tokens until the cached copy expires. Create a new tool to drop the cached copy at once.
 - **Checked Claims**: `validate` accepts only RS256-signed tokens that carry an `exp` claim. Pass `audience=` and `issuer=` when creating the tool to also require a matching `aud` and `iss`. A token with an `aud` claim fails validation unless `audience=` is set.
 - **Token Flexibility**: The `token` parameter is optional during initialization. If not provided, you must pass a token to `validate` or `get_claims`. When the tool is called through LangChain (`invoke`, `ainvoke` or an agent), `jwt_token` may be omitted to validate the token given at initialization.
@@ -216,7 +216,7 @@ What it needs:
 - **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
 - **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string. Every document needs it: a returned document without it makes the query raise `RuntimeError`.
 - **Permissions granted on resource instances.** See "Which permissions count" below.
-- Python 3.11 or newer, and `lark`, which `langchain-permit` installs.
+- Python 3.11 to 3.13, and `lark`, which `langchain-permit` installs.
 
 ```bash
 pip install langchain-permit langchain-chroma langchain-openai
@@ -334,7 +334,7 @@ For these stores, pass a `structured_query_translator` of your own that builds t
 
 ## Requirements
 
-1. Python 3.11+
+1. Python 3.11 to 3.13
 2. [Permit.io](https://app.permit.io/) Account
 3. [LangChain](https://python.langchain.com/docs/introduction/) 0.3 (`langchain` and `langchain-core` 0.3.x are installed with the package)
 
