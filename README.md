@@ -36,11 +36,7 @@ With this integration, you can:
 pip install langchain-permit
 ```
 
-You’ll also need the [Permit](https://docs.permit.io/sdk/python/quickstart-python/) package if not already installed:
-
-```bash
-pip install permit
-```
+Python 3.10 or newer is required. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
 
 ## Environment Variables
 
@@ -50,6 +46,8 @@ PERMIT_PDP_URL=http://localhost:7766   # or your real PDP
 JWKS_URL=http://localhost:3458/.well-known/jwks.json  # For JWT validation
 OPENAI_API_KEY=sk-...                 # If using OpenAI embeddings or chat models
 ```
+
+The demo scripts in `langchain_permit/examples/demo_scripts/` read these variables; the JWT demo also reads `TEST_JWT_TOKEN`.
 
 For usage, you’ll want to confirm your PDP is running, or you have Permit.io set up to match your policy configuration (resource types, roles, etc.). See [Permit Docs](https://docs.permit.io/concepts/pdp/overview/) for more on setting up the PDP container and writing policy rules.
 
@@ -65,14 +63,6 @@ The `LangchainJWTValidationTool` allows you to validate JSON Web Tokens (JWTs) u
 - Extracts JWT claims without signature verification.
 - Supports both LangChain tool interface and direct method calls.
 - Allows session-based usage with a stored token or dynamic token passing.
-
-#### Installation
-
-Ensure you have the required dependencies:
-
-```bash
-pip install langchain-permit requests pyjwt
-```
 
 ### Usage
 
@@ -307,9 +297,9 @@ Check out `langchain_permit/examples/demo_scripts/demo_ensemble.py` for a more c
 
 ## Requirements
 
-1. Python 3.8+
+1. Python 3.10+
 2. [Permit.io](https://app.permit.io/) Account
-3. [LangChain](https://python.langchain.com/docs/introduction/)
+3. [LangChain](https://python.langchain.com/docs/introduction/) 0.3 (`langchain` and `langchain-core` 0.3.x are installed with the package)
 
 ## License
 
