@@ -23,7 +23,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install Poetry
-        run: pipx install --python "$(command -v python)" poetry==2.1.3
+        run: pipx install --python "$(command -v python)" poetry==2.5.2
 
       - name: Package project
         run: poetry build --no-interaction
