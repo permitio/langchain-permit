@@ -25,16 +25,24 @@ from langchain_core.structured_query import (
 )
 from langchain_core.vectorstores import VectorStore
 from permit import Context, Permit
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    field_validator,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _build_permit_client(api_key: str, pdp_url: Optional[str]) -> Permit:
+def _build_permit_client(api_key: SecretStr, pdp_url: Optional[str]) -> Permit:
     """Builds a Permit client, using Permit's default PDP when ``pdp_url`` is unset."""
+    token = api_key.get_secret_value()
     if pdp_url:
-        return Permit(token=api_key, pdp=pdp_url)
-    return Permit(token=api_key)
+        return Permit(token=token, pdp=pdp_url)
+    return Permit(token=token)
 
 
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
@@ -47,7 +55,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     documents, and neither the LLM nor the vector store is called.
     """
 
-    api_key: Optional[str] = Field(default=None, description="Permit.io API key")
+    api_key: Optional[SecretStr] = Field(default=None, description="Permit.io API key")
     pdp_url: Optional[str] = Field(default=None, description="Optional PDP URL")
     id_field: str = Field(
         default="document_id",
@@ -79,6 +87,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
+        hide_input_in_errors=True,
     )
 
     def __init__(self, **data):
@@ -269,8 +278,8 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
     """
 
     # Instance configuration
-    api_key: str = Field(
-        default_factory=lambda: os.getenv("PERMIT_API_KEY", ""),
+    api_key: SecretStr = Field(
+        default_factory=lambda: SecretStr(os.getenv("PERMIT_API_KEY", "")),
         description="Permit.io API key",
     )
     pdp_url: Optional[str] = Field(
@@ -289,6 +298,7 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
 
     class Config:
         arbitrary_types_allowed = True
+        hide_input_in_errors = True
 
     @field_validator("api_key")
     def validate_api_key(cls, v):
