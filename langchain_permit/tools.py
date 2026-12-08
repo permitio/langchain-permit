@@ -56,7 +56,8 @@ class LangchainJWTValidationTool(BaseTool):
 
     Raises:
         ValueError: If neither ``jwks_url`` nor ``jwks_json`` is given, or if
-            ``jwks_url`` breaks the rule above.
+            ``jwks_url`` is neither https nor plain http to a loopback host. The
+            proxy rule is checked when the JWKS is fetched.
     """
 
     name: str = "jwt_validation"
