@@ -1,27 +1,53 @@
-# from typing import Type
+"""Behavior tests for the LangChain tools."""
 
-# from langchain_permit.tools import LangchainPermitTool
-# from langchain_tests.unit_tests import ToolsUnitTests
+import json
+import time
+from typing import Any, Dict
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
+
+from langchain_permit.tools import LangchainJWTValidationTool
+
+KID = "key-1"
+SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+JWK = json.loads(RSAAlgorithm.to_jwk(SIGNING_KEY.public_key()))
+JWKS = {"keys": [{**JWK, "kid": KID}]}
 
 
-# class TestParrotMultiplyToolUnit(ToolsUnitTests):
-#     @property
-#     def tool_constructor(self) -> Type[LangchainPermitTool]:
-#         return LangchainPermitTool
+def _token(**claims: Any) -> str:
+    payload: Dict[str, Any] = {"sub": "user-1", "exp": int(time.time()) + 300}
+    payload.update(claims)
+    return jwt.encode(payload, SIGNING_KEY, algorithm="RS256", headers={"kid": KID})
 
-#     @property
-#     def tool_constructor_params(self) -> dict:
-#         # if your tool constructor instead required initialization arguments like
-#         # `def __init__(self, some_arg: int):`, you would return those here
-#         # as a dictionary, e.g.: `return {'some_arg': 42}`
-#         return {}
 
-#     @property
-#     def tool_invoke_params_example(self) -> dict:
-#         """
-#         Returns a dictionary representing the "args" of an example tool call.
+def _tool_input(**args: Any) -> Dict[str, Any]:
+    return args
 
-#         This should NOT be a ToolCall dict - i.e. it should not
-#         have {"name", "id", "args"} keys.
-#         """
-#         return {"a": 2, "b": 3}
+
+def test_jwt_tool_rejects_a_token_for_another_audience() -> None:
+    tool = LangchainJWTValidationTool(jwks_json=JWKS, audience="my-api")
+
+    with pytest.raises(ValueError, match="JWT validation failed"):
+        tool.invoke(_tool_input(jwt_token=_token(aud="other-api")))
+
+
+def test_jwt_tool_rejects_a_token_from_another_issuer() -> None:
+    tool = LangchainJWTValidationTool(jwks_json=JWKS, issuer="https://idp.example/")
+
+    with pytest.raises(ValueError, match="JWT validation failed"):
+        tool.invoke(_tool_input(jwt_token=_token(iss="https://other-idp.example/")))
+
+
+def test_jwt_tool_returns_claims_for_a_token_matching_audience_and_issuer() -> None:
+    tool = LangchainJWTValidationTool(
+        jwks_json=JWKS, audience="my-api", issuer="https://idp.example/"
+    )
+    token = _token(aud="my-api", iss="https://idp.example/")
+
+    claims = tool.invoke(_tool_input(jwt_token=token))
+
+    assert claims["sub"] == "user-1"
+    assert claims["aud"] == "my-api"

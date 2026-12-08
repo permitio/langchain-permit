@@ -20,6 +20,17 @@ class LangchainJWTValidationToolInput(BaseModel):
 
 
 class LangchainJWTValidationTool(BaseTool):
+    """Tool that validates a JWT against a JWKS and returns its claims.
+
+    Args:
+        jwks_url: URL to fetch the JWKS from.
+        jwks_json: The JWKS as a dict with a ``keys`` list.
+        token: A token to validate when the tool is called without one.
+        audience: When set, the token's ``aud`` claim must contain this value.
+        issuer: When set, the token's ``iss`` claim must equal this value.
+        **kwargs: Passed to ``BaseTool``.
+    """
+
     name: str = "jwt_validation"
     description: str = (
         "Validate a JWT token using either a JWKs endpoint or direct JWKs"
@@ -32,6 +43,9 @@ class LangchainJWTValidationTool(BaseTool):
         jwks_url: Optional[str] = None,
         jwks_json: Optional[Dict] = None,
         token: Optional[str] = None,
+        *,
+        audience: Optional[str] = None,
+        issuer: Optional[str] = None,
         **kwargs,
     ):
         if not (jwks_url or jwks_json):
@@ -39,7 +53,9 @@ class LangchainJWTValidationTool(BaseTool):
                 "Either JWKs URL or JSON must be provided for signature validation."
             )
         super().__init__(**kwargs)
-        self.validator = JWTValidator(jwks_url, jwks_json, token)
+        self.validator = JWTValidator(
+            jwks_url, jwks_json, token, audience=audience, issuer=issuer
+        )
 
     def _run(
         self,
