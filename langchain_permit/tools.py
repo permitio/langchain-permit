@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Coroutine, Dict, Optional, Type, TypeVar, Union
 
@@ -11,11 +12,13 @@ from langchain_core.callbacks import (
 )
 from langchain_core.tools import BaseTool
 from permit import Permit
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
 from langchain_permit.validator import JWTValidator
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 class LangchainJWTValidationToolInput(BaseModel):
@@ -148,19 +151,40 @@ class ResourceInput(BaseModel):
 
 
 class LangchainPermissionsCheckTool(BaseTool):
-    """Tool for checking permissions using Permit.io."""
+    """Tool that asks Permit.io whether a user may perform an action on a resource.
 
-    permit: Optional[Permit] = Field(default=None)
+    The tool returns ``{"allowed": bool}``. ``allowed`` is True only when the Permit
+    client returns exactly True; if the check raises (the PDP is unreachable or
+    rejects the request), the tool logs a warning and returns False. A malformed
+    user or resource raises ValueError without calling Permit.
+
+    The model chooses the user, resource, and context it asks about, so treat the
+    result as information for the model, not as an enforcement point.
+
+    Args:
+        name: The tool name shown to the model.
+        description: The tool description shown to the model.
+        permit: The Permit client, async (``permit.Permit``) or blocking
+            (``permit.sync.Permit``).
+        **kwargs: Passed to ``BaseTool``.
+
+    Raises:
+        ValueError: If no Permit client is given.
+    """
+
+    # Not validated as a Permit instance, so any object with Permit's check() works.
+    permit: SkipValidation[Permit]
 
     def __init__(
         self,
         name: str = "permission_check",
         description: str = "Check user permissions with Permit.io",
-        permit=None,
+        permit: Optional[Permit] = None,
         **kwargs,
     ):
-        super().__init__(name=name, description=description, **kwargs)
-        self.permit = permit
+        if permit is None:
+            raise ValueError("permit is required: pass a permit.Permit client")
+        super().__init__(name=name, description=description, permit=permit, **kwargs)
 
     def _validate_inputs(
         self, user: Union[str, Dict[str, Any]], resource: Union[str, Dict[str, Any]]
@@ -223,15 +247,19 @@ class LangchainPermissionsCheckTool(BaseTool):
     ) -> Dict[str, bool]:
         """Run the permission check with the async or the blocking Permit client."""
         validated_user, validated_resource = self._validate_inputs(user, resource)
-        decision = self.permit.check(
-            user=validated_user,
-            action=action,
-            resource=validated_resource,
-            context=context,
-        )
-        if inspect.isawaitable(decision):
-            decision = await decision
-        return {"allowed": decision}
+        try:
+            decision = self.permit.check(
+                user=validated_user,
+                action=action,
+                resource=validated_resource,
+                context=context,
+            )
+            if inspect.isawaitable(decision):
+                decision = await decision
+        except Exception:
+            logger.warning("Permit check failed; denying the permission", exc_info=True)
+            return {"allowed": False}
+        return {"allowed": decision is True}
 
 
 def _run_coroutine(coroutine: Coroutine[Any, Any, T]) -> T:

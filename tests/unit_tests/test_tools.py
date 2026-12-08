@@ -1,6 +1,7 @@
 """Behavior tests for the LangChain tools."""
 
 import json
+import logging
 import threading
 import time
 from typing import Any, Dict
@@ -12,6 +13,7 @@ import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 from permit import Permit
+from permit.exceptions import PermitConnectionError
 from permit.sync import Permit as BlockingPermit
 
 from langchain_permit.tools import (
@@ -226,3 +228,58 @@ def test_permission_check_rejects_a_malformed_user_or_resource(
     with pytest.raises(ValueError, match="Invalid"):
         tool.invoke(_check_input(**overrides))
     client.check.assert_not_called()
+
+
+PDP_FAILURES = [
+    PermitConnectionError("Permit SDK got unexpected status code: 401 from the PDP"),
+    PermitConnectionError("cannot connect to the PDP container"),
+    RuntimeError("unexpected failure inside the client"),
+]
+
+
+@pytest.mark.parametrize("failure", PDP_FAILURES)
+def test_permission_check_invoke_denies_when_the_check_fails(
+    failure: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = _permit_client()
+    client.check.side_effect = failure
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
+        assert tool.invoke(_check_input()) == {"allowed": False}
+    assert any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.parametrize("failure", PDP_FAILURES)
+@pytest.mark.asyncio
+async def test_permission_check_ainvoke_denies_when_the_check_fails(
+    failure: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = _permit_client()
+    client.check.side_effect = failure
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
+        assert await tool.ainvoke(_check_input()) == {"allowed": False}
+    assert any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.parametrize("decision", ["true", 1, {"allow": True}, MagicMock()])
+def test_permission_check_denies_a_decision_that_is_not_true(decision: Any) -> None:
+    tool = LangchainPermissionsCheckTool(permit=_permit_client(decision))
+
+    assert tool.invoke(_check_input()) == {"allowed": False}
+
+
+def test_permission_check_tool_requires_a_permit_client() -> None:
+    with pytest.raises(ValueError, match="permit"):
+        LangchainPermissionsCheckTool()
+
+
+def test_permission_check_tool_repr_does_not_show_the_api_key() -> None:
+    api_key = "permit_key_0123456789abcdef"
+    client = Permit(token=api_key, pdp="http://localhost:7766")
+
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    assert api_key not in repr(tool)
