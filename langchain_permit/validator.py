@@ -1,10 +1,11 @@
 """JWT signature and claim validation against a JSON Web Key Set."""
 
+import copy
 import ipaddress
 import math
 import threading
 from time import monotonic
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Self, Sequence, Tuple
 from urllib.parse import urljoin, urlsplit
 
 import jwt
@@ -110,6 +111,12 @@ class JWTValidator:
     ValueError at once. Tokens signed with a cached key keep validating. Concurrent
     validations wait for a fetch in progress and use its result.
 
+    A copy made with ``copy.copy`` or ``copy.deepcopy`` starts with the cached JWKS
+    and fetch state of the original, then caches and fetches on its own. Pickling
+    keeps only the arguments below: the cache and fetch state hold readings of
+    ``time.monotonic()``, which mean nothing in another process, so an unpickled
+    validator starts like a new one.
+
     Args:
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
             when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1,
@@ -150,15 +157,37 @@ class JWTValidator:
         self._last_fetch_error: Optional[str] = None
 
     def __getstate__(self) -> Dict[str, Any]:
-        """Leaves out the fetch lock, which cannot be pickled or deep-copied."""
+        """Pickles the settings only, without the cached JWKS and the fetch state.
+
+        Both hold time.monotonic() readings, which mean nothing in another process.
+        """
         state = self.__dict__.copy()
         del state["_fetch_lock"]
+        state["_cached_jwks"] = None
+        state["_last_fetch_attempt"] = None
+        state["_last_fetch_error"] = None
         return state
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
-        """Restores a copy with a fetch lock of its own."""
+        """Restores an unpickled validator with a fetch lock of its own."""
         self.__dict__.update(state)
         self._fetch_lock = threading.Lock()
+
+    def __copy__(self) -> Self:
+        """Copies the validator with its cached JWKS and fetch state."""
+        twin = object.__new__(type(self))
+        twin.__dict__.update(self.__dict__)
+        twin._fetch_lock = threading.Lock()
+        return twin
+
+    def __deepcopy__(self, memo: Dict[int, Any]) -> Self:
+        """Deep-copies the validator with its cached JWKS and fetch state."""
+        twin = object.__new__(type(self))
+        memo[id(self)] = twin
+        state = {k: v for k, v in self.__dict__.items() if k != "_fetch_lock"}
+        twin.__dict__.update(copy.deepcopy(state, memo))
+        twin._fetch_lock = threading.Lock()
+        return twin
 
     def _download_jwks(self, url: str) -> Any:
         """GETs the JWKS from url, following up to JWKS_MAX_REDIRECTS redirects.

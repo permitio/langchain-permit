@@ -874,19 +874,61 @@ def test_cached_key_validates_while_a_fetch_is_in_progress(
         known_key.join()
 
 
-def test_validator_with_a_cached_jwks_can_be_copied_and_pickled(
+def _validator_with_a_cached_jwks_and_a_failed_fetch(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> JWTValidator:
+    """Returns a validator that cached the JWKS, then failed to fetch it 0 s ago."""
+    validator = JWTValidator(
+        jwks_url=JWKS_URL, token=_token(_claims(aud="my-api")), audience="my-api"
+    )
+    validator.validate(_token(_claims(aud="my-api")))
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS: ConnectTimeout"):
+        validator.validate(_rotated_token())
+    endpoint.error = None
+    endpoint.jwks = ROTATED_JWKS
+    return validator
+
+
+@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy])
+def test_copy_keeps_the_cached_jwks_and_the_fetch_state(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock, duplicate: Any
+) -> None:
+    validator = _validator_with_a_cached_jwks_and_a_failed_fetch(endpoint, clock)
+    twin = duplicate(validator)
+    claims = _claims(aud="my-api")
+
+    assert twin.validate(_token(claims)) == claims
+    with pytest.raises(ValueError, match="JWKS fetch failed 0 s ago"):
+        twin.validate(_rotated_token())
+    assert len(endpoint.calls) == 2
+
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    assert twin.validate(_rotated_token(claims)) == claims
+    assert len(endpoint.calls) == 3
+    assert validator.validate(_rotated_token(claims)) == claims
+    assert len(endpoint.calls) == 4
+
+
+def test_unpickled_validator_keeps_its_settings_but_starts_like_a_new_one(
     endpoint: FakeJWKSEndpoint, clock: FakeClock
 ) -> None:
-    validator = JWTValidator(jwks_url=JWKS_URL)
-    validator.validate(_token())
-    twins = [copy.deepcopy(validator), pickle.loads(pickle.dumps(validator))]
-    endpoint.jwks = ROTATED_JWKS
-    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
-    claims = _claims()
+    """Unpickles where the monotonic clock is behind, as in another process."""
+    validator = _validator_with_a_cached_jwks_and_a_failed_fetch(endpoint, clock)
+    pickled = pickle.dumps(validator)
+    clock.now = 0.0
 
-    for twin in twins:
-        assert twin.validate(_token(claims)) == claims
-        assert twin.validate(_rotated_token(claims)) == claims
+    twin = pickle.loads(pickled)
+
+    settings = ("jwks_url", "jwks_json", "token", "audience", "issuer")
+    assert [getattr(twin, name) for name in settings] == [
+        getattr(validator, name) for name in settings
+    ]
+    claims = _claims(aud="my-api")
+    assert twin.validate() == validator.get_claims()
+    assert len(endpoint.calls) == 3
+    assert twin.validate(_rotated_token(claims)) == claims
     assert len(endpoint.calls) == 3
 
 
