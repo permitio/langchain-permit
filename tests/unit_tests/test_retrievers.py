@@ -199,6 +199,39 @@ async def test_user_without_permissions_gets_nothing_and_no_search_runs(
 
 
 @pytest.mark.asyncio
+async def test_async_entry_points_apply_the_permission_filter(chroma, searches):
+    retriever = make_retriever(chroma, ["d1"])
+    chain = RunnableLambda(lambda query: query) | retriever
+
+    await retriever.abatch(["cats", "dogs"])
+    [chunk async for chunk in retriever.astream("cats")]
+    await chain.ainvoke("cats")
+
+    assert searches == [{"filter": {"document_id": {"$eq": "d1"}}}] * 4
+
+
+@pytest.mark.filterwarnings(
+    "ignore:The method `BaseRetriever.get_relevant_documents` was deprecated"
+)
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda retriever: retriever.invoke("cats"),
+        lambda retriever: retriever.batch(["cats"]),
+        lambda retriever: list(retriever.stream("cats")),
+        lambda retriever: retriever.get_relevant_documents("cats"),
+    ],
+    ids=["invoke", "batch", "stream", "get_relevant_documents"],
+)
+def test_sync_entry_points_raise_instead_of_searching(chroma, searches, call):
+    retriever = make_retriever(chroma, ["d1"])
+
+    with pytest.raises(NotImplementedError, match="ainvoke"):
+        call(retriever)
+    assert searches == []
+
+
+@pytest.mark.asyncio
 async def test_revoked_permission_is_dropped_from_the_next_search(chroma, searches):
     retriever = make_retriever(chroma, ["d1", "d2"])
     permit = cast(FakePermit, retriever._permit_client)

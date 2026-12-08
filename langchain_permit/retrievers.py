@@ -53,6 +53,10 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ``id_field`` into the structured query the LLM builds. The vector store applies
     that filter during the search. A user with no permitted resources gets no
     documents, and neither the LLM nor the vector store is called.
+
+    Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
+    chains. Sync calls such as ``invoke``, ``batch`` and ``stream`` raise
+    ``NotImplementedError`` without searching.
     """
 
     api_key: Optional[SecretStr] = Field(default=None, description="Permit.io API key")
@@ -252,23 +256,14 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         )
         return await self._aget_docs_with_query(new_query, search_kwargs)
 
-    async def invoke(self, query: str, **kwargs: Any) -> List[Document]:
-        return await self._aget_relevant_documents(
-            query,
-            run_manager=CallbackManagerForRetrieverRun.get_noop_manager(),
-            **kwargs,
-        )
-
-    def get_relevant_documents(
-        self,
-        query: str,
-        *,
-        run_manager: Optional[CallbackManagerForRetrieverRun] = None,
-        **kwargs: Any,
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
     ) -> List[Document]:
-        raise RuntimeError(
-            "get_relevant_documents should not be called directly in an async context. "
-            "Use await retriever.invoke() instead."
+        raise NotImplementedError(
+            "PermitSelfQueryRetriever is async-only: it fetches the user's "
+            "permissions from Permit before every search. Use "
+            "`await retriever.ainvoke(query)`, `abatch`, `astream`, or an async "
+            "chain instead."
         )
 
 
