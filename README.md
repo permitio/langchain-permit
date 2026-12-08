@@ -78,7 +78,7 @@ from langchain_permit.tools import LangchainJWTValidationTool
 # Initialize with a JWKS URL and a token
 tool = LangchainJWTValidationTool(
     jwks_url="http://localhost:3458/.well-known/jwks.json",
-    token="eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere"
+    token="eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere",
 )
 
 # Validate the stored token
@@ -111,14 +111,18 @@ tool = LangchainJWTValidationTool(jwks_json=jwks_data)
 
 # Validate a token dynamically
 try:
-    validated_claims = tool.validate("eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere")
+    validated_claims = tool.validate(
+        "eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere"
+    )
     print("Validated claims:", validated_claims)
 except ValueError as e:
     print("Validation error:", e)
 
 # Extract claims dynamically
 try:
-    claims = tool.get_claims("eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere")
+    claims = tool.get_claims(
+        "eyJhbGciOiJSUzI1NiIsImtpZCI6InRhb2ZpcS1pZCJ9.eyJzdWIiOiIxMjMifQ.SignatureHere"
+    )
     print("Extracted claims:", claims)
 except ValueError as e:
     print("Claims extraction error:", e)
@@ -204,8 +208,12 @@ from langchain_permit.retrievers import PermitSelfQueryRetriever
 async def main() -> None:
     # Each document stores its Permit resource instance key under `document_id`.
     docs = [
-        Document(page_content="Alpha document about cats", metadata={"document_id": "doc1"}),
-        Document(page_content="Beta file with info on dogs", metadata={"document_id": "doc2"}),
+        Document(
+            page_content="Alpha document about cats", metadata={"document_id": "doc1"}
+        ),
+        Document(
+            page_content="Beta file with info on dogs", metadata={"document_id": "doc2"}
+        ),
     ]
     vectorstore = Chroma.from_documents(
         docs, OpenAIEmbeddings(model="text-embedding-3-small")
