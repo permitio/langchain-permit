@@ -309,6 +309,10 @@ Check out `langchain_permit/examples/demo_scripts/demo_ensemble.py` for a more c
 2. [Permit.io](https://app.permit.io/) Account
 3. [LangChain](https://python.langchain.com/docs/introduction/) 0.3 (`langchain` and `langchain-core` 0.3.x are installed with the package)
 
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 This project is MIT Licensed. See [Permit.io Docs](https://docs.permit.io/) for terms related to the Permit PDP and hosted services.
