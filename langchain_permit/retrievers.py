@@ -30,6 +30,13 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 logger = logging.getLogger(__name__)
 
 
+def _build_permit_client(api_key: str, pdp_url: Optional[str]) -> Permit:
+    """Builds a Permit client, using Permit's default PDP when ``pdp_url`` is unset."""
+    if pdp_url:
+        return Permit(token=api_key, pdp=pdp_url)
+    return Permit(token=api_key)
+
+
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     """Self-query retriever that only searches the documents the user may access.
 
@@ -78,7 +85,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         super().__init__(**data)
 
         if self._permit_client is None and self.api_key:
-            self._permit_client = Permit(token=self.api_key, pdp=self.pdp_url)
+            self._permit_client = _build_permit_client(self.api_key, self.pdp_url)
 
         metadata_field_info = [
             AttributeInfo(
@@ -300,7 +307,7 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
         BaseModel.__init__(self, **data)
 
         # Create the Permit client
-        self._permit_client = Permit(token=self.api_key, pdp=self.pdp_url)
+        self._permit_client = _build_permit_client(self.api_key, self.pdp_url)
 
     async def _filter_by_permissions(self, documents: List[Document]) -> List[Document]:
         """Filter documents by permissions."""

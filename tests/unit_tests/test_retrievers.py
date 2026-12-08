@@ -278,6 +278,16 @@ async def test_retriever_without_permit_client_fails_instead_of_searching(
     assert searches == []
 
 
+@pytest.mark.parametrize("pdp_url", [None, "http://pdp.internal:7766"])
+def test_api_key_builds_a_permit_client(chroma, pdp_url):
+    retriever = make_retriever(chroma, None, api_key="permit-key", pdp_url=pdp_url)
+
+    client = retriever._permit_client
+    assert client is not None
+    assert client.config.token == "permit-key"
+    assert client.config.pdp == (pdp_url or Permit(token="permit-key").config.pdp)
+
+
 @pytest.mark.asyncio
 async def test_from_permit_client_restricts_search_to_permitted_ids(chroma, searches):
     pytest.importorskip("lark")
