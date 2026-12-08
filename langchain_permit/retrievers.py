@@ -116,7 +116,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     store's filter as an unescaped or ungrouped string, or merge conditions by field
     name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB,
     Supabase, Redis, Timescale Vector, SAP HANA and Databricks Vector Search. Pass a
-    ``structured_query_translator`` of your own for those stores.
+    ``structured_query_translator`` of your own for those stores. It also raises
+    ``ValueError`` if ``search_kwargs`` sets a key the translator writes on every
+    query, such as ``filter``, because the permission filter would replace it.
 
     Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
     chains. Sync calls such as ``invoke``, ``batch`` and ``stream`` raise
@@ -170,6 +172,25 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
                     "permitted IDs. Pass a structured_query_translator that builds "
                     "the filter as nested dicts or objects."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_search_kwargs_the_translator_replaces(self) -> Self:
+        sample = self._with_permitted_ids(
+            StructuredQuery(query="", filter=None, limit=None), ["permitted-id"]
+        )
+        _, written = self.structured_query_translator.visit_structured_query(sample)
+        replaced = sorted(set(written) & set(self.search_kwargs))
+        if replaced:
+            keys = ", ".join(repr(key) for key in replaced)
+            raise ValueError(
+                f"search_kwargs sets {keys}, which "
+                f"{type(self.structured_query_translator).__name__} writes on every "
+                "query to restrict the search to the user's permitted documents, so "
+                "the value in search_kwargs would be replaced. Express that "
+                "restriction through the structured filter instead (a custom "
+                "query_constructor), or through an option of the vector store."
+            )
         return self
 
     def __init__(self, **data):

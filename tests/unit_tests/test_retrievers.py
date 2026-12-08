@@ -9,6 +9,9 @@ from langchain_community.query_constructors.databricks_vector_search import (
 from langchain_community.query_constructors.deeplake import DeepLakeTranslator
 from langchain_community.query_constructors.hanavector import HanaTranslator
 from langchain_community.query_constructors.milvus import MilvusTranslator
+from langchain_community.query_constructors.mongodb_atlas import (
+    MongoDBAtlasTranslator,
+)
 from langchain_community.query_constructors.myscale import MyScaleTranslator
 from langchain_community.query_constructors.pinecone import PineconeTranslator
 from langchain_community.query_constructors.redis import RedisTranslator
@@ -269,6 +272,29 @@ def test_translator_that_cannot_keep_the_permission_filter_is_refused(
             structured_query_translator=unsafe,
             query_constructor=query_constructor(filter=llm_or),
         )
+
+
+@pytest.mark.parametrize(
+    ("translator", "key"),
+    [(None, "filter"), (MongoDBAtlasTranslator(), "pre_filter")],
+    ids=["chroma", "mongodb_atlas"],
+)
+def test_search_kwargs_key_the_translator_writes_is_refused(chroma, translator, key):
+    overrides: Dict[str, Any] = {"search_kwargs": {key: {"status": "published"}}}
+    if translator is not None:
+        overrides["structured_query_translator"] = translator
+
+    with pytest.raises(ValueError, match=f"search_kwargs sets '{key}'"):
+        make_retriever(chroma, ["d1"], **overrides)
+
+
+@pytest.mark.asyncio
+async def test_other_search_kwargs_reach_the_store(chroma, searches):
+    retriever = make_retriever(chroma, ["d1"], search_kwargs={"k": 3})
+
+    await retriever.ainvoke("cats")
+
+    assert searches == [{"filter": {"document_id": {"$eq": "d1"}}, "k": 3}]
 
 
 @pytest.mark.asyncio
