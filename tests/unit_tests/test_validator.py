@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import jwt
 import pytest
@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from jwt.algorithms import RSAAlgorithm
+from requests.adapters import HTTPAdapter
 
 from langchain_permit import validator as validator_module
 from langchain_permit.validator import JWTValidator
@@ -272,14 +273,79 @@ def test_plain_http_jwks_url_is_allowed_for_loopback(
     assert JWTValidator(jwks_url=url).validate(_token(claims)) == claims
 
 
-def test_jwks_redirect_to_plain_http_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
+class FakeNetwork:
+    """Stands in for the network under requests, which still follows redirects itself.
+
+    Each route maps a URL to the URL it redirects to, or to the JWKS it serves.
+    """
+
+    def __init__(self, routes: Dict[str, Union[str, Dict[str, Any]]]) -> None:
+        self.routes = routes
+        self.requested: List[str] = []
+
+    def send(
+        self, request: requests.PreparedRequest, **kwargs: Any
+    ) -> requests.Response:
+        url = str(request.url)
+        self.requested.append(url)
+        target = self.routes[url]
+        response = requests.Response()
+        response.request = request
+        response.url = url
+        if isinstance(target, str):
+            response.status_code = 302
+            response.headers["Location"] = target
+            response._content = b""
+        else:
+            response.status_code = 200
+            response._content = json.dumps(target).encode()
+        response._content_consumed = True
+        return response
+
+
+ATTACKER_JWKS = {"keys": [_jwk(OTHER_KEY)]}
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        pytest.param(
+            {
+                JWKS_URL: "http://idp.example/jwks.json",
+                "http://idp.example/jwks.json": ATTACKER_JWKS,
+            },
+            id="last-hop",
+        ),
+        pytest.param(
+            {
+                JWKS_URL: "http://cdn.idp.example/jwks.json",
+                "http://cdn.idp.example/jwks.json": "https://attacker.example/jwks.json",
+                "https://attacker.example/jwks.json": ATTACKER_JWKS,
+            },
+            id="middle-hop",
+        ),
+    ],
+)
+def test_jwks_redirect_through_plain_http_is_refused(
+    monkeypatch: pytest.MonkeyPatch, routes: Dict[str, Union[str, Dict[str, Any]]]
 ) -> None:
-    downgraded = FakeJWKSEndpoint(final_url="http://idp.example/.well-known/jwks.json")
-    monkeypatch.setattr("langchain_permit.validator.requests.get", downgraded)
+    monkeypatch.setattr(HTTPAdapter, "send", FakeNetwork(routes).send)
+    forged = _token(key=OTHER_KEY)
 
     with pytest.raises(ValueError, match="https"):
-        JWTValidator(jwks_url=JWKS_URL).validate(_token())
+        JWTValidator(jwks_url=JWKS_URL).validate(forged)
+
+
+def test_jwks_redirect_between_https_urls_is_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mirror = "https://cdn.idp.example/jwks.json"
+    network = FakeNetwork({JWKS_URL: mirror, mirror: JWKS})
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
+    assert network.requested == [JWKS_URL, mirror]
 
 
 def test_jwks_is_fetched_once_for_repeated_validations(

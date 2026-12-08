@@ -94,9 +94,10 @@ class JWTValidator:
     def _download_jwks(self, url: str) -> Any:
         try:
             response = requests.get(url, timeout=JWKS_TIMEOUT_SECONDS)
+            for hop in (*response.history, response):
+                if not _is_secure_url(hop.url):
+                    raise ValueError("jwks_url redirected to a URL that is not https")
             response.raise_for_status()
-            if not _is_secure_url(response.url):
-                raise ValueError("jwks_url redirected to a URL that is not https")
             return response.json()
         except requests.RequestException as e:
             raise ValueError(f"Failed to fetch the JWKS: {type(e).__name__}") from e
