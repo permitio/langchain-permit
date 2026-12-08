@@ -184,14 +184,16 @@ A custom retriever that limits the vector search to the documents a user may acc
 1. Asks Permit which `resource_type` instances the user may perform `action` on.
 2. Uses a chat model to parse the question into a structured filter (Self Query).
 3. Adds the permitted IDs to that filter, so the vector store applies both in the same search.
+4. Checks that every document the search returns carries a permitted `id_field` value. If one does not, the query raises `RuntimeError` instead of returning documents.
 
 If the user may not access any instance, it returns no documents and runs no search.
 
 What it needs:
 
-- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The demo uses Chroma.
+- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The retriever also refuses some stores' translators; see "Construction errors" below. The demo uses Chroma.
 - **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
-- **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string.
+- **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string. Every document needs it: a returned document without it makes the query raise `RuntimeError`.
+- **Permissions granted on resource instances.** See "Which permissions count" below.
 - Python 3.11 or newer, and `lark`, which `langchain-permit` installs.
 
 ```bash
@@ -243,7 +245,9 @@ asyncio.run(main())
 
 The retriever is async-only. Call `await retriever.ainvoke(query)`, `await retriever.abatch([...])`, or use it in an async chain such as `await (retriever | format_docs).ainvoke(query)`. The synchronous `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError`. Permit is queried on every call, so a change to the user's permissions applies to the next query.
 
-If you already have a `Permit` client, build the retriever with the `from_permit_client` coroutine instead. It always uses the default `id_field`:
+With `enable_limit=True`, the default query constructor lets the chat model set how many documents to return, and that number becomes the search's `k`. It is `False` by default.
+
+If you already have a `Permit` client, build the retriever with the `from_permit_client` coroutine instead. Only `permit_client` may be passed positionally; pass the other arguments by keyword. It does not call Permit itself, and it always uses the default `id_field`:
 
 ```python
 import os
@@ -268,6 +272,39 @@ retriever = await PermitSelfQueryRetriever.from_permit_client(
 ```
 
 See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query.py`.
+
+#### Which permissions count
+
+For each query, the retriever calls Permit's `get_user_permissions` for `user` and `resource_type`. It keeps an instance when the response has an entry `<resource_type>:<instance key>` whose `permissions` include `<resource_type>:<action>`. So:
+
+- The action must be granted on resource instances. A role granted only at the tenant level appears as a tenant entry, such as `__tenant:default`, and gives no documents.
+- An empty or `null` response means no access.
+- An entry whose instance key is empty or contains `:` grants nothing.
+
+#### Construction errors
+
+Building the retriever raises `ValueError` (a pydantic `ValidationError`) in these cases.
+
+The store's self-query translator is one the retriever refuses. The chat model writes the values and field names of its filter, so the translator must pass them to the store as data, inside the filter on the permitted IDs. The retriever refuses LangChain's translators for these stores, whether the translator is picked from the vector store or passed as `structured_query_translator`:
+
+| Store | Why the translator is refused |
+| --- | --- |
+| MyScale, DashVector | It joins AND and OR conditions without parentheses and puts values and field names into a filter string without escaping. |
+| DeepLake, Milvus, Supabase, Tencent VectorDB, Vectara | It puts values and field names into a filter string without escaping. |
+| Redis | It puts text values into a Redis query string without escaping. |
+| Timescale Vector | It lets the `timescale_vector` client put field names into SQL without escaping. |
+| SAP HANA | It lets HanaDB put field names into SQL without escaping. |
+| Databricks Vector Search | It merges AND conditions into one dict keyed by field name, so the chat model's condition on the ID field replaces the permission filter. |
+
+For these stores, pass a `structured_query_translator` of your own that builds the filter as nested dicts or objects. A subclass of a refused translator is refused too.
+
+`search_kwargs` sets a key that the translator writes on every query to restrict the search to the permitted documents, such as `filter` with Chroma. The permission filter would replace that value, so express the restriction in a custom `query_constructor` or through an option of the vector store instead.
+
+#### Query errors
+
+- If the store returns a document whose `id_field` metadata is missing or is not one of the user's permitted keys, the query raises `RuntimeError` and returns no documents. The message gives the number of such documents and the store type, not their contents or IDs.
+- If the retriever has no Permit client (no `api_key`, and not built with `from_permit_client`), the query raises `RuntimeError`.
+- An error from Permit's `get_user_permissions` is raised by the query.
 
 ### PermitEnsembleRetriever
 
