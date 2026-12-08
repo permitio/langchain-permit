@@ -548,7 +548,6 @@ def test_validation_errors_do_not_echo_the_api_key(chroma):
 
 @pytest.mark.asyncio
 async def test_from_permit_client_restricts_search_to_permitted_ids(chroma, searches):
-    pytest.importorskip("lark")
     retriever = await PermitSelfQueryRetriever.from_permit_client(
         permit_client=cast(Permit, FakePermit(["d1"])),
         user={"key": "user-1"},
