@@ -257,10 +257,28 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
     )
     retriever = make_retriever(chroma, ["d1"])
 
-    with pytest.raises(RuntimeError, match=r"Chroma returned 2 document\(s\)") as error:
+    with pytest.raises(RuntimeError, match=r"Chroma returned document\(s\)") as error:
         await retriever.ainvoke("cats")
     assert "d2" not in str(error.value)
     assert "another user's text" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_error_for_documents_outside_the_grant_is_the_same_for_any_results(
+    chroma, results
+):
+    retriever = make_retriever(chroma, ["d1"])
+    messages = []
+    for returned in (
+        [doc("d2")],
+        [doc("d1"), doc("d3"), doc(4), Document(page_content="no id")],
+    ):
+        results[:] = returned
+        with pytest.raises(RuntimeError) as error:
+            await retriever.ainvoke("cats")
+        messages.append(str(error.value))
+
+    assert messages[0] == messages[1]
 
 
 class SubclassOfARefusedTranslator(MyScaleTranslator):

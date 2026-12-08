@@ -454,25 +454,25 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ) -> None:
         """Raises if any document's ``id_field`` is missing or not in ``permitted_ids``.
 
-        The message gives only a count and the store type, never document contents
-        or IDs, because those documents belong to resources the user may not access.
+        The message is the same whatever the store returned: it names only the store
+        type and ``id_field``, never a count, document contents or IDs, because those
+        documents belong to resources the user may not access.
         """
         permitted = set(permitted_ids)
         # Compared as text: stores such as PGVector match a numeric metadata ID
         # against the string ID from Permit.
-        outside = sum(
-            1
-            for doc in docs
-            if doc.metadata.get(self.id_field) is None
+        if any(
+            doc.metadata.get(self.id_field) is None
             or str(doc.metadata[self.id_field]) not in permitted
-        )
-        if outside:
+            for doc in docs
+        ):
             raise RuntimeError(
-                f"{type(self.vectorstore).__name__} returned {outside} document(s) "
-                f"whose '{self.id_field}' metadata is missing or not permitted for "
-                "this user, so the store or its structured_query_translator did not "
-                "apply the permission filter. No documents were returned. Use a "
-                "structured_query_translator that builds a structured filter."
+                f"{type(self.vectorstore).__name__} returned document(s) whose "
+                f"'{self.id_field}' metadata is missing or not permitted for this "
+                "user, so the permission filter did not reach the search. No "
+                "documents were returned. Check that the structured_query_translator "
+                "builds a structured filter and that search_kwargs does not make the "
+                "store ignore it."
             )
 
     def _get_relevant_documents(
