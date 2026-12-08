@@ -54,7 +54,11 @@ class LangchainJWTValidationTool(BaseTool):
     description: str = (
         "Validate a JWT token using either a JWKs endpoint or direct JWKs"
     )
-    args_schema: Type[BaseModel] = LangchainJWTValidationToolInput
+    # Narrower than BaseTool's Optional[ArgsSchema] on purpose: pydantic then keeps
+    # rejecting an args_schema override of None or a JSON-schema dict.
+    args_schema: Type[BaseModel] = (  # ty: ignore[incompatible-mutable-override]
+        LangchainJWTValidationToolInput
+    )
     validator: JWTValidator = Field(exclude=True)
 
     def __init__(
@@ -86,7 +90,7 @@ class LangchainJWTValidationTool(BaseTool):
 
     # The name shadows pydantic's deprecated BaseModel.validate classmethod; it is
     # this tool's public API, documented in the README.
-    def validate(  # ty: ignore[invalid-method-override]
+    def validate(  # ty: ignore[incompatible-method-override]
         self, token: Optional[str] = None
     ) -> Dict[str, Any]:
         """Verify a token's signature and claims, and return its claims.
