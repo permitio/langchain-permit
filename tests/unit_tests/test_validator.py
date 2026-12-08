@@ -1,11 +1,15 @@
 """Behavior tests for JWTValidator: signatures, claims, and JWKS fetching."""
 
 import base64
+import copy
 import hashlib
 import hmac
 import json
+import pickle
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Union
 
 import jwt
@@ -220,15 +224,23 @@ def _response(body: Any, url: str = JWKS_URL) -> requests.Response:
 
 
 class FakeJWKSEndpoint:
-    """Stands in for requests.get: serves ``jwks`` and records every call."""
+    """Stands in for requests.get: serves ``jwks`` and records every call.
+
+    Each call takes ``delay`` seconds, then raises ``error`` if it is set.
+    """
 
     def __init__(self, jwks: Any = JWKS, final_url: str = JWKS_URL) -> None:
         self.jwks = jwks
         self.final_url = final_url
+        self.delay = 0.0
+        self.error: Optional[Exception] = None
         self.calls: List[Dict[str, Any]] = []
 
     def __call__(self, url: str, **kwargs: Any) -> requests.Response:
         self.calls.append({"url": url, **kwargs})
+        time.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
         return _response(self.jwks, self.final_url)
 
 
@@ -466,12 +478,17 @@ def test_jwks_is_fetched_once_for_repeated_validations(
 
 
 class FakeClock:
-    """Stands in for the validator's monotonic clock; moves only when told to."""
+    """Stands in for the validator's monotonic clock; moves only when told to.
+
+    Each reading sleeps ``pause`` seconds, which lets other threads run in between.
+    """
 
     def __init__(self) -> None:
         self.now = 1000.0
+        self.pause = 0.0
 
     def __call__(self) -> float:
+        time.sleep(self.pause)
         return self.now
 
     def advance(self, seconds: float) -> None:
@@ -525,6 +542,213 @@ def test_unknown_kid_does_not_fetch_again_within_the_refetch_interval(
     with pytest.raises(ValueError, match="no key in the JWKS matches"):
         validator.validate(_token(headers={"kid": "random-kid"}))
     assert len(endpoint.calls) == 1
+
+
+ROTATED_JWKS = {"keys": [_jwk(SIGNING_KEY), _jwk(OTHER_KEY, kid="key-2")]}
+
+
+def _rotated_token(claims: Optional[Dict[str, Any]] = None) -> str:
+    return _token(claims, key=OTHER_KEY, headers={"kid": "key-2"})
+
+
+def _validate_at_once(validator: JWTValidator, tokens: List[str]) -> List[str]:
+    """Validates every token in its own thread, all starting together.
+
+    Returns:
+        For each token, "ok" or the ValueError message.
+    """
+    start = threading.Barrier(len(tokens))
+
+    def attempt(token: str) -> str:
+        start.wait()
+        try:
+            validator.validate(token)
+        except ValueError as error:
+            return str(error)
+        return "ok"
+
+    with ThreadPoolExecutor(max_workers=len(tokens)) as pool:
+        return list(pool.map(attempt, tokens))
+
+
+def test_concurrent_unknown_kid_validations_fetch_the_jwks_once(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS + 1)
+    endpoint.delay = 0.3
+    clock.pause = 0.001
+
+    tokens = [_token(headers={"kid": f"random-{n}"}) for n in range(20)]
+    results = _validate_at_once(validator, tokens)
+
+    assert len(endpoint.calls) == 2
+    assert all("no key in the JWKS matches" in result for result in results)
+
+
+def test_concurrent_validations_of_a_new_key_share_one_fetch(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS + 1)
+    endpoint.jwks = ROTATED_JWKS
+    endpoint.delay = 0.3
+    clock.pause = 0.001
+
+    results = _validate_at_once(validator, [_rotated_token() for _ in range(20)])
+
+    assert results == ["ok"] * 20
+    assert len(endpoint.calls) == 2
+
+
+def test_concurrent_validations_during_a_failed_fetch_fetch_once(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    endpoint.delay = 0.3
+    clock.pause = 0.001
+
+    results = _validate_at_once(JWTValidator(jwks_url=JWKS_URL), [_token()] * 10)
+
+    assert len(endpoint.calls) == 1
+    assert results.count("Failed to fetch the JWKS: ConnectTimeout") == 1
+    failed_fast = [r for r in results if r.startswith("JWKS fetch failed 0 s ago")]
+    assert len(failed_fast) == 9
+
+
+def test_unknown_kid_after_a_failed_refetch_fails_without_fetching_again(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS: ConnectTimeout"):
+        validator.validate(_rotated_token())
+
+    clock.advance(10)
+    retry_refused = (
+        "JWKS fetch failed 10 s ago (Failed to fetch the JWKS: ConnectTimeout); "
+        "next attempt allowed in 20 s"
+    )
+    with pytest.raises(ValueError, match=re.escape(retry_refused)):
+        validator.validate(_rotated_token())
+    assert len(endpoint.calls) == 2
+
+    claims = _claims()
+    assert validator.validate(_token(claims)) == claims
+    assert len(endpoint.calls) == 2
+
+
+def test_jwks_is_fetched_again_once_the_interval_after_a_failed_fetch_ends(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS"):
+        validator.validate(_rotated_token())
+    endpoint.error = None
+    endpoint.jwks = ROTATED_JWKS
+    claims = _claims()
+
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+
+    assert validator.validate(_rotated_token(claims)) == claims
+    assert len(endpoint.calls) == 3
+    with pytest.raises(ValueError, match="no key in the JWKS matches"):
+        validator.validate(_token(headers={"kid": "random-kid"}))
+
+
+def test_failed_first_fetch_is_retried_only_after_the_refetch_interval(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS"):
+        validator.validate(_token())
+    endpoint.error = None
+
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS - 0.5)
+    with pytest.raises(ValueError, match="next attempt allowed in 1 s"):
+        validator.validate(_token())
+    assert len(endpoint.calls) == 1
+
+    clock.advance(0.5)
+    claims = _claims()
+    assert validator.validate(_token(claims)) == claims
+    assert len(endpoint.calls) == 2
+
+
+def test_expired_jwks_is_not_fetched_again_within_the_interval_after_a_failure(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_CACHE_SECONDS)
+    endpoint.error = requests.ConnectTimeout("IdP down")
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS"):
+        validator.validate(_token())
+
+    with pytest.raises(ValueError, match="JWKS fetch failed 0 s ago"):
+        validator.validate(_token())
+    assert len(endpoint.calls) == 2
+
+
+def test_cached_key_validates_while_a_fetch_is_in_progress(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
+    fetch_started = threading.Event()
+    release_fetch = threading.Event()
+    jwks_served = [JWKS, ROTATED_JWKS]
+
+    def slow_second_fetch(url: str, **kwargs: Any) -> requests.Response:
+        if len(jwks_served) == 1:
+            fetch_started.set()
+            release_fetch.wait(timeout=5)
+        return _response(jwks_served.pop(0))
+
+    monkeypatch.setattr("langchain_permit.validator.requests.get", slow_second_fetch)
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    known_key_validated = threading.Event()
+
+    def validate_known_key() -> None:
+        validator.validate(_token())
+        known_key_validated.set()
+
+    refetch = threading.Thread(target=validator.validate, args=(_rotated_token(),))
+    known_key = threading.Thread(target=validate_known_key)
+
+    refetch.start()
+    try:
+        assert fetch_started.wait(timeout=5)
+        known_key.start()
+        assert known_key_validated.wait(timeout=2)
+    finally:
+        release_fetch.set()
+        refetch.join()
+        known_key.join()
+
+
+def test_validator_with_a_cached_jwks_can_be_copied_and_pickled(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    twins = [copy.deepcopy(validator), pickle.loads(pickle.dumps(validator))]
+    endpoint.jwks = ROTATED_JWKS
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
+    claims = _claims()
+
+    for twin in twins:
+        assert twin.validate(_token(claims)) == claims
+        assert twin.validate(_rotated_token(claims)) == claims
+    assert len(endpoint.calls) == 3
 
 
 def test_token_headers_never_choose_where_keys_are_fetched_from(

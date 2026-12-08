@@ -1,6 +1,8 @@
 """JWT signature and claim validation against a JSON Web Key Set."""
 
 import ipaddress
+import math
+import threading
 from time import monotonic
 from typing import Any, Dict, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
@@ -73,10 +75,15 @@ class JWTValidator:
 
     The signing key is always taken from the configured JWKS; the token's own
     headers (``jku``, ``x5u``, ``jwk``) never supply one. Every validated token must
-    carry an ``exp`` claim. A fetched JWKS is cached for ``JWKS_CACHE_SECONDS``. A
-    token naming a key ID the cached copy lacks makes it fetch again early, but no
-    sooner than ``JWKS_MIN_REFETCH_INTERVAL_SECONDS`` after the last fetch; until
-    then such a token is rejected without a fetch.
+    carry an ``exp`` claim. A fetched JWKS is cached for ``JWKS_CACHE_SECONDS``, and
+    a token naming a key ID the cached copy lacks makes it fetch again early.
+
+    Each fetch attempt, successful or not, starts an interval of
+    ``JWKS_MIN_REFETCH_INTERVAL_SECONDS`` in which no other fetch starts. In it, a
+    token with an unknown key ID is rejected without a fetch, and after a failed
+    fetch, the first one included, any validation that needs the JWKS raises
+    ValueError at once. Tokens signed with a cached key keep validating. Concurrent
+    validations wait for a fetch in progress and use its result.
 
     Args:
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
@@ -114,6 +121,20 @@ class JWTValidator:
         self.audience = audience
         self.issuer = issuer
         self._cached_jwks: Optional[Tuple[float, Dict[str, Any]]] = None
+        self._fetch_lock = threading.Lock()
+        self._last_fetch_attempt: Optional[float] = None
+        self._last_fetch_error: Optional[str] = None
+
+    def __getstate__(self) -> Dict[str, Any]:
+        """Leaves out the fetch lock, which cannot be pickled or deep-copied."""
+        state = self.__dict__.copy()
+        del state["_fetch_lock"]
+        return state
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        """Restores a copy with a fetch lock of its own."""
+        self.__dict__.update(state)
+        self._fetch_lock = threading.Lock()
 
     def _download_jwks(self, url: str) -> Any:
         try:
@@ -162,18 +183,45 @@ class JWTValidator:
             raise ValueError("The JWKS must be a JSON object with a 'keys' list")
         return jwks
 
-    def _signing_jwk(self, kid: Optional[str]) -> Optional[Dict[str, Any]]:
+    def _cached_jwk(self, kid: Optional[str]) -> Optional[Dict[str, Any]]:
         cached = self._cached_jwks
-        if cached is not None:
-            fetched_at, cached_jwks = cached
-            age = monotonic() - fetched_at
-            if age < JWKS_CACHE_SECONDS:
-                jwk = _find_jwk(cached_jwks, kid)
-                if jwk is not None or age < JWKS_MIN_REFETCH_INTERVAL_SECONDS:
-                    return jwk
-        jwks = self._fetch_jwks()
-        self._cached_jwks = (monotonic(), jwks)
+        if cached is None:
+            return None
+        fetched_at, jwks = cached
+        if monotonic() - fetched_at >= JWKS_CACHE_SECONDS:
+            return None
         return _find_jwk(jwks, kid)
+
+    def _signing_jwk(self, kid: Optional[str]) -> Optional[Dict[str, Any]]:
+        jwk = self._cached_jwk(kid)
+        if jwk is not None:
+            return jwk
+        with self._fetch_lock:
+            jwk = self._cached_jwk(kid)
+            if jwk is not None:
+                return jwk
+            now = monotonic()
+            last_attempt = self._last_fetch_attempt
+            if last_attempt is not None:
+                elapsed = now - last_attempt
+                if elapsed < JWKS_MIN_REFETCH_INTERVAL_SECONDS:
+                    if self._last_fetch_error is None:
+                        return None
+                    remaining = JWKS_MIN_REFETCH_INTERVAL_SECONDS - elapsed
+                    raise ValueError(
+                        f"JWKS fetch failed {int(elapsed)} s ago "
+                        f"({self._last_fetch_error}); next attempt allowed in "
+                        f"{math.ceil(remaining)} s"
+                    )
+            self._last_fetch_attempt = now
+            try:
+                jwks = self._fetch_jwks()
+            except Exception as error:
+                self._last_fetch_error = str(error) or type(error).__name__
+                raise
+            self._last_fetch_error = None
+            self._cached_jwks = (monotonic(), jwks)
+            return _find_jwk(jwks, kid)
 
     def _public_key(self, kid: Optional[str]) -> Any:
         jwk = self._signing_jwk(kid)
