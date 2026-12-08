@@ -1,6 +1,6 @@
 """Query a Chroma store through PermitSelfQueryRetriever.
 
-Needs Python 3.10 or newer and `lark`, which langchain-permit installs. Install with:
+Needs Python 3.11 or newer and `lark`, which langchain-permit installs. Install with:
 
     pip install langchain-permit langchain-chroma langchain-openai
 

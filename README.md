@@ -36,7 +36,7 @@ With this integration, you can:
 pip install langchain-permit
 ```
 
-Python 3.10 or newer is required. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
+Python 3.11 or newer is required. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
 
 ## Environment Variables
 
@@ -181,7 +181,7 @@ What it needs:
 - **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The demo uses Chroma.
 - **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
 - **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string.
-- Python 3.10 or newer, and `lark`, which `langchain-permit` installs.
+- Python 3.11 or newer, and `lark`, which `langchain-permit` installs.
 
 ```bash
 pip install langchain-permit langchain-chroma langchain-openai
@@ -305,7 +305,7 @@ Check out `langchain_permit/examples/demo_scripts/demo_ensemble.py` for a more c
 
 ## Requirements
 
-1. Python 3.10+
+1. Python 3.11+
 2. [Permit.io](https://app.permit.io/) Account
 3. [LangChain](https://python.langchain.com/docs/introduction/) 0.3 (`langchain` and `langchain-core` 0.3.x are installed with the package)
 
