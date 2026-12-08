@@ -16,7 +16,12 @@ JWKS_CACHE_SECONDS = 300
 
 
 def _is_secure_url(url: str) -> bool:
-    """Whether keys may be fetched from url: https, or plain http to a loopback host."""
+    """Whether keys may be fetched from url: https, or plain http to a loopback host.
+
+    Args:
+        url: A URL in the form requests sends it, such as ``response.url``.
+            requests connects to the host that urllib.parse finds in that form.
+    """
     parts = urlsplit(url)
     if parts.scheme == "https":
         return True
@@ -28,6 +33,20 @@ def _is_secure_url(url: str) -> bool:
         return ipaddress.ip_address(parts.hostname).is_loopback
     except ValueError:
         return False
+
+
+def _is_secure_jwks_url(url: str) -> bool:
+    """Whether url passes _is_secure_url once requests prepares it for sending.
+
+    requests normalizes a URL before it connects, and the host it then connects to
+    can differ from the one urllib.parse finds in the URL as written: in
+    ``http://attacker.example\\@localhost/``, the backslash ends the host.
+    """
+    try:
+        prepared = requests.Request("GET", url).prepare().url
+    except requests.RequestException:
+        return False
+    return prepared is not None and _is_secure_url(prepared)
 
 
 class JWTValidator:
@@ -47,7 +66,8 @@ class JWTValidator:
         issuer: When set, the token's ``iss`` claim must equal this value.
 
     Raises:
-        ValueError: If ``jwks_url`` is neither https nor http to a loopback host.
+        ValueError: If ``jwks_url``, as requests reads it, is not a valid URL or is
+            neither https nor http to a loopback host.
     """
 
     def __init__(
@@ -59,9 +79,10 @@ class JWTValidator:
         audience: Optional[str] = None,
         issuer: Optional[str] = None,
     ):
-        if jwks_url and not _is_secure_url(jwks_url):
+        if jwks_url and not _is_secure_jwks_url(jwks_url):
             raise ValueError(
-                "jwks_url must use https; plain http is allowed only for localhost"
+                "jwks_url must be a valid https URL; plain http is allowed only for "
+                "localhost"
             )
         self.jwks_url = jwks_url
         self.jwks_json = jwks_json
