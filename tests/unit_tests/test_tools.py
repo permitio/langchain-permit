@@ -250,24 +250,35 @@ def test_permission_check_rejects_a_malformed_user_or_resource(
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "error"),
     [
-        PermitConnectionError("got unexpected status code: 401 from the PDP"),
-        RuntimeError("unexpected failure inside the client"),
+        pytest.param(
+            PermitConnectionError("got unexpected status code: 401 from the PDP"),
+            "PermitConnectionError",
+            id="pdp-error",
+        ),
+        pytest.param(
+            RuntimeError("unexpected failure inside the client"),
+            "RuntimeError",
+            id="client-error",
+        ),
     ],
-    ids=["pdp-error", "client-error"],
 )
 @pytest.mark.asyncio
-async def test_permission_check_ainvoke_denies_when_the_check_fails(
-    failure: Exception, caplog: pytest.LogCaptureFixture
+async def test_permission_check_ainvoke_denies_and_names_the_error_when_the_check_fails(
+    failure: Exception, error: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     client = _permit_client()
     client.check.side_effect = failure
     tool = LangchainPermissionsCheckTool(permit=client)
 
     with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
-        assert await tool.ainvoke(_check_input()) == {"allowed": False}
-    assert any(record.exc_info for record in caplog.records)
+        result = await tool.ainvoke(_check_input())
+
+    assert result == {"allowed": False, "error": error}
+    assert any(
+        record.levelno == logging.ERROR and record.exc_info for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize(
@@ -303,7 +314,7 @@ def test_permission_check_failure_log_has_no_unrelated_cause(
     with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
         result = tool.invoke(_check_input())
 
-    assert result == {"allowed": False}
+    assert result == {"allowed": False, "error": "RuntimeError"}
     logged = [record.exc_info[1] for record in caplog.records if record.exc_info]
     assert [str(error) for error in logged] == ["PDP failure"]
     assert all(error is not None and error.__context__ is None for error in logged)

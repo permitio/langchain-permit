@@ -150,13 +150,23 @@ class ResourceInput(BaseModel):
     )
 
 
+_PERMISSION_CHECK_DESCRIPTION = (
+    "Check with Permit.io whether a user may perform an action on a resource. "
+    'Returns {"allowed": true} or {"allowed": false}. A result that also has an '
+    '"error" field means the check could not be completed: the action is not '
+    "allowed, but the user was not denied by policy."
+)
+
+
 class LangchainPermissionsCheckTool(BaseTool):
     """Tool that asks Permit.io whether a user may perform an action on a resource.
 
-    The tool returns ``{"allowed": bool}``. ``allowed`` is True only when the Permit
-    client returns exactly True; if the check raises (the PDP is unreachable or
-    rejects the request), the tool logs a warning and returns False. A malformed
-    user or resource raises ValueError without calling Permit.
+    The tool returns ``{"allowed": True}`` only when the Permit client returns
+    exactly True, and ``{"allowed": False}`` for any other decision. If the check
+    raises (the PDP is unreachable or rejects the request), the tool logs the
+    exception at ERROR level and returns ``{"allowed": False, "error": <exception
+    class name>}``: still a refusal, but one a caller can tell apart from a policy
+    denial. A malformed user or resource raises ValueError without calling Permit.
 
     The model chooses the user, resource, and context it asks about, so treat the
     result as information for the model, not as an enforcement point.
@@ -178,7 +188,7 @@ class LangchainPermissionsCheckTool(BaseTool):
     def __init__(
         self,
         name: str = "permission_check",
-        description: str = "Check user permissions with Permit.io",
+        description: str = _PERMISSION_CHECK_DESCRIPTION,
         permit: Optional[Permit] = None,
         **kwargs,
     ):
@@ -232,7 +242,7 @@ class LangchainPermissionsCheckTool(BaseTool):
         context: Optional[Dict[str, Any]] = None,
         *,
         run_manager: Optional[CallbackManagerForToolRun] = None,
-    ) -> Dict[str, bool]:
+    ) -> Dict[str, Union[bool, str]]:
         """Run the permission check from synchronous code."""
         return _run_coroutine(self._arun(user, action, resource, context))
 
@@ -244,7 +254,7 @@ class LangchainPermissionsCheckTool(BaseTool):
         context: Optional[Dict[str, Any]] = None,
         *,
         run_manager: Optional[AsyncCallbackManagerForToolRun] = None,
-    ) -> Dict[str, bool]:
+    ) -> Dict[str, Union[bool, str]]:
         """Run the permission check with the async or the blocking Permit client.
 
         check() is called in a worker thread, so a blocking client's PDP call never
@@ -262,9 +272,9 @@ class LangchainPermissionsCheckTool(BaseTool):
             )
             if inspect.isawaitable(decision):
                 decision = await decision
-        except Exception:
-            logger.warning("Permit check failed; denying the permission", exc_info=True)
-            return {"allowed": False}
+        except Exception as error:
+            logger.exception("Permit check failed; denying the permission")
+            return {"allowed": False, "error": type(error).__name__}
         return {"allowed": decision is True}
 
 
