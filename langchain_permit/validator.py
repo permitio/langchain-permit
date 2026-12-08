@@ -175,7 +175,11 @@ class JWTValidator:
                     url, timeout=JWKS_TIMEOUT_SECONDS, allow_redirects=False
                 )
                 if not response.is_redirect:
-                    response.raise_for_status()
+                    if not 200 <= response.status_code < 300:
+                        raise ValueError(
+                            "Failed to fetch the JWKS: HTTP status "
+                            f"{response.status_code}, expected 2xx"
+                        )
                     return response.json()
                 url = urljoin(sent_url, response.headers["Location"])
             raise ValueError(

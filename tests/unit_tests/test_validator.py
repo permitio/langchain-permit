@@ -890,13 +890,25 @@ def test_jwks_fetch_error_does_not_reveal_the_url(
     assert "s3cr3t" not in str(error.value)
 
 
-@pytest.mark.parametrize("status_code", [404, 503])
-def test_jwks_error_response_is_refused_even_with_a_jwks_body(
+@pytest.mark.parametrize(
+    "status_code",
+    [
+        101,
+        300,
+        pytest.param(302, id="302-without-location"),
+        304,
+        305,
+        404,
+        503,
+    ],
+)
+def test_jwks_response_outside_2xx_is_refused_even_with_a_jwks_body(
     endpoint: FakeJWKSEndpoint, status_code: int
 ) -> None:
     endpoint.status_code = status_code
+    refused = f"Failed to fetch the JWKS: HTTP status {status_code}, expected 2xx"
 
-    with pytest.raises(ValueError, match="Failed to fetch the JWKS: HTTPError"):
+    with pytest.raises(ValueError, match=re.escape(refused)):
         JWTValidator(jwks_url=JWKS_URL).validate(_token())
 
 
