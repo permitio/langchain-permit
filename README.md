@@ -260,6 +260,8 @@ See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query
 
 This retriever leverages EnsembleRetriever from LangChain, merging multiple child retrievers, and then uses Permit to filter out any unauthorized docs.
 
+The example uses FAISS and OpenAI embeddings: `pip install langchain-permit faiss-cpu langchain-openai`.
+
 ```python
 import os
 import asyncio
@@ -292,7 +294,7 @@ async def main():
     )
 
     query = "tell me about cats"
-    results = await ensemble_retriever._aget_relevant_documents(query, run_manager=None)
+    results = await ensemble_retriever.ainvoke(query)
 
     for i, doc in enumerate(results, start=1):
         print(f"{i}. {doc.metadata.get('id')}: {doc.page_content}")
@@ -301,7 +303,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Check out examples/demo_ensemble.py for a more complete version.
+Check out `langchain_permit/examples/demo_scripts/demo_ensemble.py` for a more complete version.
 
 ## Requirements
 
