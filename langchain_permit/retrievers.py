@@ -510,10 +510,10 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
     user: str = Field(..., description="User to check permissions for")
     action: str = Field(..., description="Action being performed")
     resource_type: str = Field(..., description="Type of resource being accessed")
-    retrievers: List[BaseRetriever] = Field(
+    retrievers: List[BaseRetriever] = Field(  # ty: ignore[incompatible-attribute-override]  # reworked; not usable in this release
         ..., description="List of retrievers to ensemble"
     )
-    weights: Optional[List[float]] = Field(
+    weights: Optional[List[float]] = Field(  # ty: ignore[incompatible-attribute-override]  # reworked; not usable in this release
         default=None, description="Optional weights for retrievers"
     )
 
@@ -534,7 +534,9 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
     def __init__(self, **data):
         # Initialize base EnsembleRetriever first
         EnsembleRetriever.__init__(
-            self, retrievers=data.get("retrievers", []), weights=data.get("weights")
+            self,
+            retrievers=data.get("retrievers", []),
+            weights=data.get("weights"),  # ty: ignore[invalid-argument-type]  # reworked; not usable in this release
         )
         # Initialize Pydantic BaseModel
         BaseModel.__init__(self, **data)
@@ -573,12 +575,12 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
         except Exception as e:
             raise RuntimeError(f"Permission filtering failed: {str(e)}")
 
-    async def _aget_relevant_documents(
+    async def _aget_relevant_documents(  # ty: ignore[incompatible-method-override]  # reworked; not usable in this release
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun, **kwargs: Any
     ) -> List[Document]:
         """Get relevant documents from ensemble and filter by permissions."""
         # Start retrieval process
-        run_manager.on_retriever_start(
+        run_manager.on_retriever_start(  # ty: ignore[missing-attribute]  # reworked; not usable in this release
             query,
             {
                 "retriever_type": self.__class__.__name__,
@@ -591,10 +593,12 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
         try:
             # Get documents from ensemble retrievers
             docs = await super()._aget_relevant_documents(
-                query, run_manager=run_manager, **kwargs
+                query,
+                run_manager=run_manager,  # ty: ignore[invalid-argument-type]  # reworked; not usable in this release
+                **kwargs,
             )
 
-            run_manager.on_event(
+            run_manager.on_event(  # ty: ignore[missing-attribute]  # reworked; not usable in this release
                 "ensemble_retrieval_complete", {"retrieved_count": len(docs)}
             )
 
@@ -603,7 +607,7 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
 
             run_manager.on_retriever_end(
                 filtered_docs,
-                {
+                {  # ty: ignore[too-many-positional-arguments]  # reworked; not usable in this release
                     "initial_count": len(docs),
                     "permitted_count": len(filtered_docs),
                     "filtered_out": len(docs) - len(filtered_docs),
@@ -613,7 +617,7 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
             return filtered_docs
 
         except Exception as e:
-            run_manager.on_retriever_error(f"{e.__class__.__name__}: {str(e)}")
+            run_manager.on_retriever_error(f"{e.__class__.__name__}: {str(e)}")  # ty: ignore[invalid-argument-type]  # reworked; not usable in this release
             raise
 
     def get_relevant_documents(
