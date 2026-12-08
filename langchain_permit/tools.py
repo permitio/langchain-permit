@@ -12,7 +12,12 @@ from langchain_permit.validator import JWTValidator
 
 
 class LangchainJWTValidationToolInput(BaseModel):
-    jwt_token: str = Field(..., description="JWT token to validate")
+    jwt_token: Optional[str] = Field(
+        default=None,
+        description=(
+            "JWT to validate. Omit it to validate the token the tool was created with."
+        ),
+    )
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True, from_attributes=True, populate_by_name=True
@@ -22,10 +27,14 @@ class LangchainJWTValidationToolInput(BaseModel):
 class LangchainJWTValidationTool(BaseTool):
     """Tool that validates a JWT against a JWKS and returns its claims.
 
+    The async interface runs validation in a worker thread, since fetching the
+    JWKS is blocking network I/O.
+
     Args:
         jwks_url: URL to fetch the JWKS from.
         jwks_json: The JWKS as a dict with a ``keys`` list.
-        token: A token to validate when the tool is called without one.
+        token: A token to validate when the tool is called without one, so the
+            model never has to handle it.
         audience: When set, the token's ``aud`` claim must contain this value.
         issuer: When set, the token's ``iss`` claim must equal this value.
         **kwargs: Passed to ``BaseTool``.
@@ -36,7 +45,7 @@ class LangchainJWTValidationTool(BaseTool):
         "Validate a JWT token using either a JWKs endpoint or direct JWKs"
     )
     args_schema: Type[BaseModel] = LangchainJWTValidationToolInput
-    validator: Optional[JWTValidator] = Field(default=None, exclude=True)
+    validator: JWTValidator = Field(exclude=True)
 
     def __init__(
         self,
@@ -52,10 +61,10 @@ class LangchainJWTValidationTool(BaseTool):
             raise ValueError(
                 "Either JWKs URL or JSON must be provided for signature validation."
             )
-        super().__init__(**kwargs)
-        self.validator = JWTValidator(
+        validator = JWTValidator(
             jwks_url, jwks_json, token, audience=audience, issuer=issuer
         )
+        super().__init__(validator=validator, **kwargs)
 
     def _run(
         self,
@@ -63,26 +72,40 @@ class LangchainJWTValidationTool(BaseTool):
         *,
         run_manager: Optional[CallbackManagerForToolRun] = None,
     ) -> Dict[str, Any]:
-        token_to_validate = jwt_token or self.validator.token
-        if not token_to_validate:
-            raise ValueError("No token provided for validation")
-        return self.validator.validate(token_to_validate)
+        return self.validator.validate(jwt_token)
 
-    async def _arun(
-        self,
-        jwt_token: Optional[str] = None,
-        *,
-        run_manager: Optional[CallbackManagerForToolRun] = None,
+    # The name shadows pydantic's deprecated BaseModel.validate classmethod; it is
+    # this tool's public API, documented in the README.
+    def validate(  # ty: ignore[invalid-method-override]
+        self, token: Optional[str] = None
     ) -> Dict[str, Any]:
-        token_to_validate = jwt_token or self.validator.token
-        if not token_to_validate:
-            raise ValueError("No token provided for validation")
-        return self.validator.validate(token_to_validate)
+        """Verify a token's signature and claims, and return its claims.
 
-    def validate(self, token: Optional[str] = None) -> Dict[str, Any]:
+        Args:
+            token: The token to validate. Defaults to the token given at construction.
+
+        Returns:
+            The token's claims.
+
+        Raises:
+            ValueError: If the token is missing or invalid, or the JWKS cannot be read.
+        """
         return self.validator.validate(token)
 
     def get_claims(self, token: Optional[str] = None) -> Dict[str, Any]:
+        """Decode a token's claims WITHOUT verifying its signature or any claim.
+
+        Never base an access decision on the result; use ``validate`` for that.
+
+        Args:
+            token: The token to decode. Defaults to the token given at construction.
+
+        Returns:
+            The token's claims, unverified.
+
+        Raises:
+            ValueError: If no token is given or it is not a well-formed JWT.
+        """
         return self.validator.get_claims(token)
 
 
