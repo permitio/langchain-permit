@@ -13,6 +13,7 @@ DEFAULT_ALGORITHMS = ("RS256",)
 RSA_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"})
 JWKS_TIMEOUT_SECONDS = 10
 JWKS_CACHE_SECONDS = 300
+JWKS_MIN_REFETCH_INTERVAL_SECONDS = 30
 
 
 def _is_secure_url(url: str) -> bool:
@@ -54,8 +55,10 @@ class JWTValidator:
 
     The signing key is always taken from the configured JWKS; the token's own
     headers (``jku``, ``x5u``, ``jwk``) never supply one. Every validated token must
-    carry an ``exp`` claim. A fetched JWKS is cached for ``JWKS_CACHE_SECONDS`` and
-    fetched again early when a token names a key ID the cached copy lacks.
+    carry an ``exp`` claim. A fetched JWKS is cached for ``JWKS_CACHE_SECONDS``. A
+    token naming a key ID the cached copy lacks makes it fetch again early, but no
+    sooner than ``JWKS_MIN_REFETCH_INTERVAL_SECONDS`` after the last fetch; until
+    then such a token is rejected without a fetch.
 
     Args:
         jwks_url: URL to fetch the JWKS from, over https (plain http only to
@@ -117,10 +120,13 @@ class JWTValidator:
 
     def _signing_jwk(self, kid: Optional[str]) -> Optional[Dict[str, Any]]:
         cached = self._cached_jwks
-        if cached is not None and monotonic() - cached[0] < JWKS_CACHE_SECONDS:
-            jwk = _find_jwk(cached[1], kid)
-            if jwk is not None:
-                return jwk
+        if cached is not None:
+            fetched_at, cached_jwks = cached
+            age = monotonic() - fetched_at
+            if age < JWKS_CACHE_SECONDS:
+                jwk = _find_jwk(cached_jwks, kid)
+                if jwk is not None or age < JWKS_MIN_REFETCH_INTERVAL_SECONDS:
+                    return jwk
         jwks = self._fetch_jwks()
         self._cached_jwks = (monotonic(), jwks)
         return _find_jwk(jwks, kid)

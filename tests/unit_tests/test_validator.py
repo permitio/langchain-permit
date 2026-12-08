@@ -359,35 +359,66 @@ def test_jwks_is_fetched_once_for_repeated_validations(
     assert len(endpoint.calls) == 1
 
 
+class FakeClock:
+    """Stands in for the validator's monotonic clock; moves only when told to."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr("langchain_permit.validator.monotonic", fake)
+    return fake
+
+
 def test_jwks_is_fetched_again_once_the_cache_expires(
-    endpoint: FakeJWKSEndpoint, monkeypatch: pytest.MonkeyPatch
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
 ) -> None:
-    now = [1000.0]
-    monkeypatch.setattr("langchain_permit.validator.monotonic", lambda: now[0])
     validator = JWTValidator(jwks_url=JWKS_URL)
 
     validator.validate(_token())
-    now[0] += validator_module.JWKS_CACHE_SECONDS - 1
+    clock.advance(validator_module.JWKS_CACHE_SECONDS - 1)
     validator.validate(_token())
     assert len(endpoint.calls) == 1
 
-    now[0] += 2
+    clock.advance(2)
     validator.validate(_token())
     assert len(endpoint.calls) == 2
 
 
 def test_token_with_a_new_kid_fetches_the_rotated_jwks(
-    endpoint: FakeJWKSEndpoint,
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
 ) -> None:
     validator = JWTValidator(jwks_url=JWKS_URL)
     validator.validate(_token())
     endpoint.jwks = {"keys": [_jwk(SIGNING_KEY), _jwk(OTHER_KEY, kid="key-2")]}
     claims = _claims()
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
 
     rotated = _token(claims, key=OTHER_KEY, headers={"kid": "key-2"})
 
     assert validator.validate(rotated) == claims
     assert len(endpoint.calls) == 2
+
+
+def test_unknown_kid_does_not_fetch_again_within_the_refetch_interval(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS - 1)
+
+    with pytest.raises(ValueError, match="no key in the JWKS matches"):
+        validator.validate(_token(headers={"kid": "random-kid"}))
+    assert len(endpoint.calls) == 1
 
 
 def test_token_headers_never_choose_where_keys_are_fetched_from(
