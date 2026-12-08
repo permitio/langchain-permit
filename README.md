@@ -23,7 +23,7 @@ With this integration, you can:
    Check user / resource / action with Permit’s PDP at runtime.
 
 3. **PermitSelfQueryRetriever**  
-   A self-querying retriever that uses an LLM to parse a user’s natural language query, obtains the permitted resource IDs from Permit, and filters the vector store accordingly.
+   A self-querying retriever that uses an LLM to parse a user’s natural language query, asks Permit which documents the user may access, and restricts the vector store search to those documents.
 
 4. **PermitEnsembleRetriever**  
    Combines multiple underlying retrievers (like BM25 + vector) and then calls Permit to filter out unauthorized results.
@@ -170,40 +170,91 @@ Check out `examples/demo_permissions_check.py` for a runnable demonstration.
 
 ### PermitSelfQueryRetriever
 
-A custom retriever that:
+A custom retriever that limits the vector search to the documents a user may access. For each query it:
 
-1. Fetches permitted document IDs from Permit.
-2. Uses an LLM to parse your user’s query into a structured filter (Self Query).
-3. Applies that ID-based filter to the vector store search.
+1. Asks Permit which `resource_type` instances the user may perform `action` on.
+2. Uses a chat model to parse the question into a structured filter (Self Query).
+3. Adds the permitted IDs to that filter, so the vector store applies both in the same search.
+
+If the user may not access any instance, it returns no documents and runs no search.
+
+What it needs:
+
+- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The demo uses Chroma.
+- **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
+- **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string.
+- Python 3.10 or newer, and `lark`, which `langchain-permit` installs.
+
+```bash
+pip install langchain-permit langchain-chroma langchain-openai
+```
 
 ```python
-from langchain_openai import OpenAIEmbeddings
-from langchain_community.vectorstores import FAISS
+import asyncio
+import os
+
+from langchain_chroma import Chroma
+from langchain_core.documents import Document
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_permit.retrievers import PermitSelfQueryRetriever
 
-# Suppose we have some documents
-docs = [...]
-embeddings = OpenAIEmbeddings()
-vectorstore = FAISS.from_documents(docs, embeddings)
 
-retriever = PermitSelfQueryRetriever(
-    api_key="...",
-    pdp_url="...",
+async def main() -> None:
+    # Each document stores its Permit resource instance key under `document_id`.
+    docs = [
+        Document(page_content="Alpha document about cats", metadata={"document_id": "doc1"}),
+        Document(page_content="Beta file with info on dogs", metadata={"document_id": "doc2"}),
+    ]
+    vectorstore = Chroma.from_documents(
+        docs, OpenAIEmbeddings(model="text-embedding-3-small")
+    )
+    chat_model = ChatOpenAI(model="gpt-6-luna")  # any LangChain chat model
+
+    retriever = PermitSelfQueryRetriever(
+        api_key=os.environ["PERMIT_API_KEY"],
+        pdp_url=os.getenv("PERMIT_PDP_URL", "http://localhost:7766"),
+        user={"key": "user_123"},
+        resource_type="my_resource",
+        action="view",
+        id_field="document_id",  # the default
+        llm=chat_model,
+        vectorstore=vectorstore,
+    )
+
+    for doc in await retriever.ainvoke("Which docs talk about cats?"):
+        print(doc.metadata["document_id"], doc.page_content)
+
+
+asyncio.run(main())
+```
+
+The retriever is async-only. Call `await retriever.ainvoke(query)`, `await retriever.abatch([...])`, or use it in an async chain such as `await (retriever | format_docs).ainvoke(query)`. The synchronous `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError`. Permit is queried on every call, so a change to the user's permissions applies to the next query.
+
+If you already have a `Permit` client, build the retriever with the `from_permit_client` coroutine instead. It always uses the default `id_field`:
+
+```python
+import os
+
+from permit import Permit
+from langchain_permit.retrievers import PermitSelfQueryRetriever
+
+permit_client = Permit(
+    token=os.environ["PERMIT_API_KEY"],
+    pdp=os.getenv("PERMIT_PDP_URL", "http://localhost:7766"),
+)
+
+# Inside an async function; `chat_model` and `vectorstore` are as above.
+retriever = await PermitSelfQueryRetriever.from_permit_client(
+    permit_client=permit_client,
     user={"key": "user_123"},
     resource_type="my_resource",
     action="view",
-    llm=embeddings,                # or ChatOpenAI, for actual LLM-based query parsing
+    llm=chat_model,
     vectorstore=vectorstore,
-    enable_limit=False,
 )
-
-query = "Which docs talk about cats?"
-docs = retriever.get_relevant_documents(query)
-for doc in docs:
-    print(doc.metadata.get("id"), doc.page_content)
 ```
 
-See a complete script at `examples/demo_self_query.py`.
+See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query.py`.
 
 ### PermitEnsembleRetriever
 
