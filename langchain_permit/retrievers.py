@@ -151,7 +151,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         ),
     )
 
-    query_constructor: Optional[Any] = Field(default=None, alias="llm_chain")
+    # Any rather than the base class's Runnable: it stays None until __init__
+    # builds the default query constructor.
+    query_constructor: Any = Field(default=None, alias="llm_chain")
     search_type: str = "similarity"
     search_kwargs: dict = Field(default_factory=dict)
     verbose: bool = False
