@@ -434,9 +434,10 @@ class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
         default=None, description="Optional weights for retrievers"
     )
 
-    class Config:
-        arbitrary_types_allowed = True
-        hide_input_in_errors = True
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        hide_input_in_errors=True,
+    )
 
     @field_validator("api_key")
     def validate_api_key(cls, v):
