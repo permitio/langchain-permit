@@ -1,22 +1,25 @@
-"""Behavior tests for JWTValidator signature and claim checks."""
+"""Behavior tests for JWTValidator: signatures, claims, and JWKS fetching."""
 
 import base64
 import hashlib
 import hmac
 import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import jwt
 import pytest
+import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from jwt.algorithms import RSAAlgorithm
 
+from langchain_permit import validator as validator_module
 from langchain_permit.validator import JWTValidator
 
 KID = "key-1"
+JWKS_URL = "https://idp.example/.well-known/jwks.json"
 
 
 def _new_key() -> RSAPrivateKey:
@@ -195,3 +198,165 @@ def test_wrong_or_missing_issuer_is_rejected(iss: Optional[str]) -> None:
 
     with pytest.raises(ValueError, match="JWT validation failed"):
         validator.validate(_token(_claims(iss=iss)))
+
+
+def _response(body: Any, url: str = JWKS_URL) -> requests.Response:
+    response = requests.Response()
+    response.status_code = 200
+    response.url = url
+    response._content = json.dumps(body).encode()
+    return response
+
+
+class FakeJWKSEndpoint:
+    """Stands in for requests.get: serves ``jwks`` and records every call."""
+
+    def __init__(self, jwks: Any = JWKS, final_url: str = JWKS_URL) -> None:
+        self.jwks = jwks
+        self.final_url = final_url
+        self.calls: List[Dict[str, Any]] = []
+
+    def __call__(self, url: str, **kwargs: Any) -> requests.Response:
+        self.calls.append({"url": url, **kwargs})
+        return _response(self.jwks, self.final_url)
+
+
+@pytest.fixture
+def endpoint(monkeypatch: pytest.MonkeyPatch) -> FakeJWKSEndpoint:
+    fake = FakeJWKSEndpoint()
+    monkeypatch.setattr("langchain_permit.validator.requests.get", fake)
+    return fake
+
+
+def test_jwks_fetch_has_a_timeout(endpoint: FakeJWKSEndpoint) -> None:
+    JWTValidator(jwks_url=JWKS_URL).validate(_token())
+
+    timeout = endpoint.calls[0].get("timeout")
+    assert isinstance(timeout, (int, float)) and timeout > 0
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://idp.example/.well-known/jwks.json",
+        "http://localhost.attacker.example/jwks.json",
+        "http://127.0.0.1.attacker.example/jwks.json",
+        "ftp://idp.example/jwks.json",
+        "file:///etc/jwks.json",
+    ],
+)
+def test_jwks_url_without_https_is_refused(url: str) -> None:
+    with pytest.raises(ValueError, match="https"):
+        JWTValidator(jwks_url=url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:3458/.well-known/jwks.json",
+        "http://127.0.0.1:3458/.well-known/jwks.json",
+        "http://[::1]:3458/.well-known/jwks.json",
+    ],
+)
+def test_plain_http_jwks_url_is_allowed_for_loopback(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setattr(
+        "langchain_permit.validator.requests.get", FakeJWKSEndpoint(final_url=url)
+    )
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=url).validate(_token(claims)) == claims
+
+
+def test_jwks_redirect_to_plain_http_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    downgraded = FakeJWKSEndpoint(final_url="http://idp.example/.well-known/jwks.json")
+    monkeypatch.setattr("langchain_permit.validator.requests.get", downgraded)
+
+    with pytest.raises(ValueError, match="https"):
+        JWTValidator(jwks_url=JWKS_URL).validate(_token())
+
+
+def test_jwks_is_fetched_once_for_repeated_validations(
+    endpoint: FakeJWKSEndpoint,
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+
+    validator.validate(_token())
+    validator.validate(_token())
+
+    assert len(endpoint.calls) == 1
+
+
+def test_jwks_is_fetched_again_once_the_cache_expires(
+    endpoint: FakeJWKSEndpoint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr("langchain_permit.validator.monotonic", lambda: now[0])
+    validator = JWTValidator(jwks_url=JWKS_URL)
+
+    validator.validate(_token())
+    now[0] += validator_module.JWKS_CACHE_SECONDS - 1
+    validator.validate(_token())
+    assert len(endpoint.calls) == 1
+
+    now[0] += 2
+    validator.validate(_token())
+    assert len(endpoint.calls) == 2
+
+
+def test_token_with_a_new_kid_fetches_the_rotated_jwks(
+    endpoint: FakeJWKSEndpoint,
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.validate(_token())
+    endpoint.jwks = {"keys": [_jwk(SIGNING_KEY), _jwk(OTHER_KEY, kid="key-2")]}
+    claims = _claims()
+
+    rotated = _token(claims, key=OTHER_KEY, headers={"kid": "key-2"})
+
+    assert validator.validate(rotated) == claims
+    assert len(endpoint.calls) == 2
+
+
+def test_token_headers_never_choose_where_keys_are_fetched_from(
+    endpoint: FakeJWKSEndpoint,
+) -> None:
+    headers = {
+        "kid": KID,
+        "jku": "https://attacker.example/jwks.json",
+        "x5u": "https://attacker.example/cert.pem",
+    }
+
+    JWTValidator(jwks_url=JWKS_URL).validate(_token(headers=headers))
+
+    assert [call["url"] for call in endpoint.calls] == [JWKS_URL]
+
+
+def test_jwks_fetch_error_does_not_reveal_the_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "https://idp.example/jwks.json?client_secret=s3cr3t"
+
+    def unreachable(requested: str, **kwargs: Any) -> requests.Response:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {requested}")
+
+    monkeypatch.setattr("langchain_permit.validator.requests.get", unreachable)
+
+    with pytest.raises(ValueError, match="JWKS") as error:
+        JWTValidator(jwks_url=url).validate(_token())
+    assert "s3cr3t" not in str(error.value)
+
+
+@pytest.mark.parametrize("body", [["not", "a", "jwks"], {"keys": "not-a-list"}])
+def test_jwks_without_a_keys_list_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, body: Any
+) -> None:
+    monkeypatch.setattr(
+        "langchain_permit.validator.requests.get", FakeJWKSEndpoint(jwks=body)
+    )
+
+    with pytest.raises(ValueError, match="keys"):
+        JWTValidator(jwks_url=JWKS_URL).validate(_token())

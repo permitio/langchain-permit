@@ -27,6 +27,11 @@ def _tool_input(**args: Any) -> Dict[str, Any]:
     return args
 
 
+def test_jwt_tool_refuses_a_plain_http_jwks_url() -> None:
+    with pytest.raises(ValueError, match="https"):
+        LangchainJWTValidationTool(jwks_url="http://idp.example/.well-known/jwks.json")
+
+
 def test_jwt_tool_rejects_a_token_for_another_audience() -> None:
     tool = LangchainJWTValidationTool(jwks_json=JWKS, audience="my-api")
 

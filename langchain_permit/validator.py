@@ -1,7 +1,9 @@
 """JWT signature and claim validation against a JSON Web Key Set."""
 
-import json
-from typing import Any, Dict, Optional, Sequence
+import ipaddress
+from time import monotonic
+from typing import Any, Dict, Optional, Sequence, Tuple
+from urllib.parse import urlsplit
 
 import jwt
 import requests
@@ -9,6 +11,23 @@ from jwt.algorithms import RSAAlgorithm
 
 DEFAULT_ALGORITHMS = ("RS256",)
 RSA_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"})
+JWKS_TIMEOUT_SECONDS = 10
+JWKS_CACHE_SECONDS = 300
+
+
+def _is_secure_url(url: str) -> bool:
+    """Whether keys may be fetched from url: https, or plain http to a loopback host."""
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return True
+    if parts.scheme != "http" or parts.hostname is None:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 class JWTValidator:
@@ -16,14 +35,19 @@ class JWTValidator:
 
     The signing key is always taken from the configured JWKS; the token's own
     headers (``jku``, ``x5u``, ``jwk``) never supply one. Every validated token must
-    carry an ``exp`` claim.
+    carry an ``exp`` claim. A fetched JWKS is cached for ``JWKS_CACHE_SECONDS`` and
+    fetched again early when a token names a key ID the cached copy lacks.
 
     Args:
-        jwks_url: URL to fetch the JWKS from. Takes precedence over ``jwks_json``.
+        jwks_url: URL to fetch the JWKS from, over https (plain http only to
+            localhost). Takes precedence over ``jwks_json``.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when ``validate`` is called without one.
         audience: When set, the token's ``aud`` claim must contain this value.
         issuer: When set, the token's ``iss`` claim must equal this value.
+
+    Raises:
+        ValueError: If ``jwks_url`` is neither https nor http to a loopback host.
     """
 
     def __init__(
@@ -35,35 +59,57 @@ class JWTValidator:
         audience: Optional[str] = None,
         issuer: Optional[str] = None,
     ):
+        if jwks_url and not _is_secure_url(jwks_url):
+            raise ValueError(
+                "jwks_url must use https; plain http is allowed only for localhost"
+            )
         self.jwks_url = jwks_url
         self.jwks_json = jwks_json
         self.token = token
         self.audience = audience
         self.issuer = issuer
+        self._cached_jwks: Optional[Tuple[float, Dict[str, Any]]] = None
 
-    def _fetch_jwks(self) -> Dict:
+    def _download_jwks(self, url: str) -> Any:
+        try:
+            response = requests.get(url, timeout=JWKS_TIMEOUT_SECONDS)
+            response.raise_for_status()
+            if not _is_secure_url(response.url):
+                raise ValueError("jwks_url redirected to a URL that is not https")
+            return response.json()
+        except requests.RequestException as e:
+            raise ValueError(f"Failed to fetch the JWKS: {type(e).__name__}") from e
+
+    def _fetch_jwks(self) -> Dict[str, Any]:
         if self.jwks_url:
-            try:
-                response = requests.get(self.jwks_url)
-                response.raise_for_status()
-                return response.json()
-            except requests.RequestException as e:
-                raise ValueError(f"Failed to fetch JWKs from URL: {e}")
+            jwks = self._download_jwks(self.jwks_url)
+        elif self.jwks_json:
+            jwks = self.jwks_json
+        else:
+            raise ValueError(
+                "No JWKS source provided: both jwks_url and jwks_json are None"
+            )
+        if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
+            raise ValueError("The JWKS must be a JSON object with a 'keys' list")
+        return jwks
 
-        if self.jwks_json:
-            return self.jwks_json
-
-        raise ValueError(
-            "No JWKS source provided: both jwks_url and jwks_json are None"
-        )
+    def _signing_jwk(self, kid: Optional[str]) -> Optional[Dict[str, Any]]:
+        cached = self._cached_jwks
+        if cached is not None and monotonic() - cached[0] < JWKS_CACHE_SECONDS:
+            jwk = _find_jwk(cached[1], kid)
+            if jwk is not None:
+                return jwk
+        jwks = self._fetch_jwks()
+        self._cached_jwks = (monotonic(), jwks)
+        return _find_jwk(jwks, kid)
 
     def _public_key(self, kid: Optional[str]) -> Any:
-        for key_dict in self._fetch_jwks().get("keys", []):
-            if key_dict.get("kid") == kid:
-                return RSAAlgorithm.from_jwk(json.dumps(key_dict))
-        raise ValueError(
-            "JWT validation failed: no key in the JWKS matches the token's kid"
-        )
+        jwk = self._signing_jwk(kid)
+        if jwk is None:
+            raise ValueError(
+                "JWT validation failed: no key in the JWKS matches the token's kid"
+            )
+        return RSAAlgorithm.from_jwk(jwk)
 
     def validate(
         self, token: Optional[str] = None, algorithms: Optional[Sequence[str]] = None
@@ -137,3 +183,10 @@ class JWTValidator:
             raise ValueError(f"Failed to decode token: Invalid token format - {e}")
         except Exception as e:
             raise ValueError(f"Failed to decode token: Unexpected error - {e}")
+
+
+def _find_jwk(jwks: Dict[str, Any], kid: Optional[str]) -> Optional[Dict[str, Any]]:
+    for jwk in jwks["keys"]:
+        if isinstance(jwk, dict) and jwk.get("kid") == kid:
+            return jwk
+    return None
