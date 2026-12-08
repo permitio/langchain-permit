@@ -1,18 +1,17 @@
-from typing import Optional, Dict, Any
-import jwt
 import json
+from typing import Any, Dict, Optional
+
+import jwt
 import requests
 
 
 class JWTValidator:
-
     def __init__(
         self,
         jwks_url: Optional[str] = None,
         jwks_json: Optional[Dict] = None,
-        token: Optional[str] = None
+        token: Optional[str] = None,
     ):
-
         self.jwks_url = jwks_url
         self.jwks_json = jwks_json
         self.token = token
@@ -30,9 +29,12 @@ class JWTValidator:
             return self.jwks_json
 
         raise ValueError(
-            "No JWKS source provided: both jwks_url and jwks_json are None")
+            "No JWKS source provided: both jwks_url and jwks_json are None"
+        )
 
-    def validate(self, token: Optional[str] = None, algorithms: Optional[list] = ["RS256"]) -> Dict[str, Any]:
+    def validate(
+        self, token: Optional[str] = None, algorithms: Optional[list] = ["RS256"]
+    ) -> Dict[str, Any]:
         token_to_validate = token or self.token
         if not token_to_validate:
             raise ValueError("No token provided for validation")
@@ -47,7 +49,8 @@ class JWTValidator:
             for key_dict in jwks.get("keys", []):
                 if key_dict.get("kid") == kid:
                     public_key = jwt.algorithms.RSAAlgorithm.from_jwk(
-                        json.dumps(key_dict))
+                        json.dumps(key_dict)
+                    )
                     break
 
             return jwt.decode(token_to_validate, public_key, algorithms=algorithms)
@@ -56,7 +59,7 @@ class JWTValidator:
             raise ValueError(f"JWT validation failed: Invalid token - {e}")
         except jwt.DecodeError as e:
             raise ValueError(f"JWT validation failed: Decode error - {e}")
-        except ValueError as e:
+        except ValueError:
             raise
         except Exception as e:
             raise ValueError(f"JWT validation failed: Unexpected error - {e}")
@@ -69,7 +72,6 @@ class JWTValidator:
         try:
             return jwt.decode(token_to_decode, options={"verify_signature": False})
         except jwt.DecodeError as e:
-            raise ValueError(
-                f"Failed to decode token: Invalid token format - {e}")
+            raise ValueError(f"Failed to decode token: Invalid token format - {e}")
         except Exception as e:
             raise ValueError(f"Failed to decode token: Unexpected error - {e}")
