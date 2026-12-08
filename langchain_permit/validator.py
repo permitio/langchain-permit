@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import jwt
 import requests
 from jwt.algorithms import RSAAlgorithm
+from requests.utils import get_environ_proxies, select_proxy
 
 DEFAULT_ALGORITHMS = ("RS256",)
 RSA_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"})
@@ -23,7 +24,8 @@ def _is_secure_url(url: str) -> bool:
 
     Args:
         url: A URL in the form requests sends it, such as ``response.url``.
-            requests connects to the host that urllib.parse finds in that form.
+            Without a proxy, requests connects to the host that urllib.parse finds
+            in that form. _is_proxied_plain_http covers the proxy case.
     """
     parts = urlsplit(url)
     if parts.scheme == "https":
@@ -52,6 +54,20 @@ def _is_secure_jwks_url(url: str) -> bool:
     return prepared is not None and _is_secure_url(prepared)
 
 
+def _is_proxied_plain_http(url: str, proxies: Dict[str, str]) -> bool:
+    """Whether requests sends url as plain http through one of proxies.
+
+    A proxy then resolves the host itself, so even ``localhost`` can be any machine,
+    and it can read and change the response.
+
+    Args:
+        url: A URL in the form requests sends it.
+        proxies: The proxies requests uses for url, by scheme, as
+            ``requests.utils.get_environ_proxies`` returns them.
+    """
+    return urlsplit(url).scheme == "http" and select_proxy(url, proxies) is not None
+
+
 class JWTValidator:
     """Validates RSA-signed JWTs with the public keys of a JSON Web Key Set (JWKS).
 
@@ -64,9 +80,10 @@ class JWTValidator:
 
     Args:
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
-            when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1.
-            The same rule applies to every redirect. Takes precedence over
-            ``jwks_json``.
+            when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1,
+            and only without a proxy: with HTTP_PROXY or ALL_PROXY set, NO_PROXY
+            must name the host. The same rules apply to every redirect. Takes
+            precedence over ``jwks_json``.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when ``validate`` is called without one.
         audience: When set, the token's ``aud`` claim must contain this value.
@@ -100,12 +117,32 @@ class JWTValidator:
 
     def _download_jwks(self, url: str) -> Any:
         try:
+            prepared_url = str(requests.Request("GET", url).prepare().url)
+            proxies = get_environ_proxies(prepared_url)
+            if _is_proxied_plain_http(prepared_url, proxies):
+                host = urlsplit(prepared_url).hostname
+                raise ValueError(
+                    "jwks_url is plain http, and requests would send it through the "
+                    "proxy from HTTP_PROXY or ALL_PROXY, which could replace the keys: "
+                    f"add {host} to NO_PROXY"
+                )
             response = requests.get(url, timeout=JWKS_TIMEOUT_SECONDS)
             for hop in (*response.history, response):
                 if not _is_secure_url(hop.url):
                     raise ValueError(
                         "jwks_url redirected to a URL that is neither https nor plain "
                         "http to localhost or a loopback address"
+                    )
+                # On each redirect, requests keeps the proxies it chose for the earlier
+                # hops, even for a host that NO_PROXY names.
+                proxies = {**get_environ_proxies(hop.url), **proxies}
+                if _is_proxied_plain_http(hop.url, proxies):
+                    host = urlsplit(hop.url).hostname
+                    raise ValueError(
+                        f"jwks_url redirected to plain http on {host}, and requests "
+                        "sent that request through the proxy from HTTP_PROXY or "
+                        "ALL_PROXY, which could replace the keys: point jwks_url "
+                        "straight at the JWKS and add its host to NO_PROXY"
                     )
             response.raise_for_status()
             return response.json()

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from typing import Any, Dict, List, Optional, Union
 
@@ -21,6 +22,15 @@ from langchain_permit.validator import JWTValidator
 
 KID = "key-1"
 JWKS_URL = "https://idp.example/.well-known/jwks.json"
+PROXY = "http://proxy.example:3128"
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keeps proxy variables from the developer's shell out of every test."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
 
 
 def _new_key() -> RSAPrivateKey:
@@ -351,6 +361,93 @@ def test_jwks_redirect_between_https_urls_is_followed(
     mirror = "https://cdn.idp.example/jwks.json"
     network = FakeNetwork({JWKS_URL: mirror, mirror: JWKS})
     monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
+    assert network.requested == [JWKS_URL, mirror]
+
+
+LOOPBACK_JWKS_URLS = [
+    ("localhost", "http://localhost:3458/.well-known/jwks.json"),
+    ("127.0.0.1", "http://127.0.0.1:3458/.well-known/jwks.json"),
+    ("::1", "http://[::1]:3458/.well-known/jwks.json"),
+]
+
+
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "ALL_PROXY"])
+@pytest.mark.parametrize(("host", "url"), LOOPBACK_JWKS_URLS)
+def test_plain_http_jwks_url_that_would_go_through_a_proxy_is_not_fetched(
+    monkeypatch: pytest.MonkeyPatch, variable: str, host: str, url: str
+) -> None:
+    endpoint = FakeJWKSEndpoint(final_url=url)
+    monkeypatch.setattr("langchain_permit.validator.requests.get", endpoint)
+    monkeypatch.setenv(variable, PROXY)
+
+    with pytest.raises(ValueError, match=f"add {re.escape(host)} to NO_PROXY"):
+        JWTValidator(jwks_url=url).validate(_token())
+    assert endpoint.calls == []
+
+
+@pytest.mark.parametrize(("host", "url"), LOOPBACK_JWKS_URLS)
+def test_plain_http_jwks_url_is_fetched_when_no_proxy_names_its_host(
+    monkeypatch: pytest.MonkeyPatch, host: str, url: str
+) -> None:
+    monkeypatch.setattr(
+        "langchain_permit.validator.requests.get", FakeJWKSEndpoint(final_url=url)
+    )
+    monkeypatch.setenv("HTTP_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", host)
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=url).validate(_token(claims)) == claims
+
+
+@pytest.mark.parametrize(
+    ("start", "routes", "no_proxy"),
+    [
+        pytest.param(
+            JWKS_URL,
+            {
+                JWKS_URL: "http://localhost:3458/jwks.json",
+                "http://localhost:3458/jwks.json": ATTACKER_JWKS,
+            },
+            "localhost",
+            id="proxy-kept-from-the-https-hop",
+        ),
+        pytest.param(
+            "http://localhost:3458/start",
+            {
+                "http://localhost:3458/start": "http://127.0.0.1:3458/jwks.json",
+                "http://127.0.0.1:3458/jwks.json": ATTACKER_JWKS,
+            },
+            "localhost",
+            id="hop-host-not-in-no-proxy",
+        ),
+    ],
+)
+def test_jwks_redirect_to_plain_http_through_a_proxy_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    start: str,
+    routes: Dict[str, Union[str, Dict[str, Any]]],
+    no_proxy: str,
+) -> None:
+    monkeypatch.setattr(HTTPAdapter, "send", FakeNetwork(routes).send)
+    monkeypatch.setenv("HTTP_PROXY", PROXY)
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+
+    with pytest.raises(ValueError, match="jwks_url redirected to plain http on"):
+        JWTValidator(jwks_url=start).validate(_token(key=OTHER_KEY))
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"])
+def test_https_jwks_url_is_fetched_through_a_proxy(
+    monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    mirror = "https://cdn.idp.example/jwks.json"
+    network = FakeNetwork({JWKS_URL: mirror, mirror: JWKS})
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    monkeypatch.setenv(variable, PROXY)
     claims = _claims()
 
     assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
