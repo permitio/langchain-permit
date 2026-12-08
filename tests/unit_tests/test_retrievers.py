@@ -2,8 +2,26 @@ import asyncio
 from typing import Any, Dict, List, Optional, cast
 
 import pytest
+from langchain_community.query_constructors.dashvector import DashvectorTranslator
+from langchain_community.query_constructors.databricks_vector_search import (
+    DatabricksVectorSearchTranslator,
+)
+from langchain_community.query_constructors.deeplake import DeepLakeTranslator
+from langchain_community.query_constructors.hanavector import HanaTranslator
+from langchain_community.query_constructors.milvus import MilvusTranslator
+from langchain_community.query_constructors.myscale import MyScaleTranslator
 from langchain_community.query_constructors.pinecone import PineconeTranslator
+from langchain_community.query_constructors.redis import RedisTranslator
+from langchain_community.query_constructors.supabase import SupabaseVectorTranslator
+from langchain_community.query_constructors.tencentvectordb import (
+    TencentVectorDBTranslator,
+)
+from langchain_community.query_constructors.timescalevector import (
+    TimescaleVectorTranslator,
+)
+from langchain_community.query_constructors.vectara import VectaraTranslator
 from langchain_community.vectorstores import Chroma
+from langchain_community.vectorstores.redis.schema import RedisModel
 from langchain_core.documents import Document
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_core.runnables import RunnableLambda
@@ -11,7 +29,10 @@ from langchain_core.structured_query import (
     Comparator,
     Comparison,
     FilterDirective,
+    Operation,
+    Operator,
     StructuredQuery,
+    Visitor,
 )
 from permit import Permit
 from pydantic import ValidationError
@@ -208,6 +229,46 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
         await retriever.ainvoke("cats")
     assert "d2" not in str(error.value)
     assert "another user's text" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "translator",
+    [
+        MyScaleTranslator,
+        DashvectorTranslator,
+        DeepLakeTranslator,
+        VectaraTranslator,
+        MilvusTranslator,
+        TencentVectorDBTranslator,
+        SupabaseVectorTranslator,
+        pytest.param(lambda: RedisTranslator(RedisModel()), id="RedisTranslator"),
+        TimescaleVectorTranslator,
+        pytest.param(
+            HanaTranslator,
+            marks=pytest.mark.filterwarnings("ignore:This class is deprecated"),
+        ),
+        DatabricksVectorSearchTranslator,
+    ],
+)
+def test_translator_that_cannot_keep_the_permission_filter_is_refused(
+    chroma, translator
+):
+    llm_or = Operation(
+        operator=Operator.OR,
+        arguments=[
+            Comparison(comparator=Comparator.EQ, attribute="topic", value="finance"),
+            Comparison(comparator=Comparator.EQ, attribute="topic", value="hr"),
+        ],
+    )
+    unsafe: Visitor = translator()
+
+    with pytest.raises(ValueError, match=f"cannot use {type(unsafe).__name__} with"):
+        make_retriever(
+            chroma,
+            ["d1"],
+            structured_query_translator=unsafe,
+            query_constructor=query_constructor(filter=llm_or),
+        )
 
 
 @pytest.mark.asyncio

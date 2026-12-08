@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Self, Type
 
 from langchain.chains.query_constructor.base import (
     StructuredQueryOutputParser,
@@ -22,6 +22,7 @@ from langchain_core.structured_query import (
     Operation,
     Operator,
     StructuredQuery,
+    Visitor,
 )
 from langchain_core.vectorstores import VectorStore
 from permit import Context, Permit
@@ -32,6 +33,7 @@ from pydantic import (
     PrivateAttr,
     SecretStr,
     field_validator,
+    model_validator,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,59 @@ def _build_permit_client(api_key: SecretStr, pdp_url: Optional[str]) -> Permit:
     return Permit(token=token)
 
 
+def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
+    """Maps the builtin translators that cannot keep the permission filter to why.
+
+    The LLM writes the values and field names of its filter, so they must reach the
+    store as data. These translators splice them into a filter string, or merge
+    conditions by field name, so the LLM's filter can step outside the AND with the
+    permission filter.
+    """
+    from langchain_community.query_constructors.dashvector import (
+        DashvectorTranslator,
+    )
+    from langchain_community.query_constructors.databricks_vector_search import (
+        DatabricksVectorSearchTranslator,
+    )
+    from langchain_community.query_constructors.deeplake import DeepLakeTranslator
+    from langchain_community.query_constructors.hanavector import HanaTranslator
+    from langchain_community.query_constructors.milvus import MilvusTranslator
+    from langchain_community.query_constructors.myscale import MyScaleTranslator
+    from langchain_community.query_constructors.redis import RedisTranslator
+    from langchain_community.query_constructors.supabase import (
+        SupabaseVectorTranslator,
+    )
+    from langchain_community.query_constructors.tencentvectordb import (
+        TencentVectorDBTranslator,
+    )
+    from langchain_community.query_constructors.timescalevector import (
+        TimescaleVectorTranslator,
+    )
+    from langchain_community.query_constructors.vectara import VectaraTranslator
+
+    unescaped = "puts values and field names into a filter string without escaping"
+    ungrouped = "joins AND and OR conditions without parentheses and " + unescaped
+    return {
+        DashvectorTranslator: ungrouped,
+        MyScaleTranslator: ungrouped,
+        DeepLakeTranslator: unescaped,
+        MilvusTranslator: unescaped,
+        SupabaseVectorTranslator: unescaped,
+        TencentVectorDBTranslator: unescaped,
+        VectaraTranslator: unescaped,
+        RedisTranslator: "puts text values into a Redis query string without escaping",
+        TimescaleVectorTranslator: (
+            "lets the timescale_vector client put field names into SQL without "
+            "escaping"
+        ),
+        HanaTranslator: "lets HanaDB put field names into SQL without escaping",
+        DatabricksVectorSearchTranslator: (
+            "merges AND conditions into one dict keyed by field name, so the LLM's "
+            "condition on the ID field replaces the permission filter"
+        ),
+    }
+
+
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     """Self-query retriever that only searches the documents the user may access.
 
@@ -56,6 +111,12 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     against the permitted IDs; if any document is not permitted, the query raises
     ``RuntimeError`` and returns nothing. A user with no permitted resources gets no
     documents, and neither the LLM nor the vector store is called.
+
+    Construction raises ``ValueError`` for the builtin translators that build the
+    store's filter as an unescaped or ungrouped string, or merge conditions by field
+    name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB,
+    Supabase, Redis, Timescale Vector, SAP HANA and Databricks Vector Search. Pass a
+    ``structured_query_translator`` of your own for those stores.
 
     Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
     chains. Sync calls such as ``invoke``, ``batch`` and ``stream`` raise
@@ -96,6 +157,20 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         arbitrary_types_allowed=True,
         hide_input_in_errors=True,
     )
+
+    @model_validator(mode="after")
+    def _refuse_translators_that_lose_the_permission_filter(self) -> Self:
+        translator = self.structured_query_translator
+        for unsafe, reason in _translators_that_lose_the_permission_filter().items():
+            if isinstance(translator, unsafe):
+                raise ValueError(
+                    f"PermitSelfQueryRetriever cannot use {type(translator).__name__} "
+                    f"with {type(self.vectorstore).__name__}: it {reason}, so it "
+                    "cannot keep the LLM's filter inside the filter on the user's "
+                    "permitted IDs. Pass a structured_query_translator that builds "
+                    "the filter as nested dicts or objects."
+                )
+        return self
 
     def __init__(self, **data):
         super().__init__(**data)
