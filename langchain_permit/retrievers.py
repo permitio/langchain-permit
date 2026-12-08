@@ -269,7 +269,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
                 )
         return self
 
-    def __init__(self, **data):
+    def __init__(self, **data: Any) -> None:
         super().__init__(**data)
 
         if self._permit_client is None and self.api_key:
