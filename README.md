@@ -327,6 +327,7 @@ For these stores, pass a `structured_query_translator` of your own that builds t
 #### Query errors
 
 - If the store returns a document whose `id_field` metadata is missing or is not one of the user's permitted keys, the query raises `RuntimeError` and returns no documents. The message gives the number of such documents and the store type, not their contents or IDs.
+- With the default query constructor, if the chat model's filter uses an attribute other than `id_field` and `resource_type`, or a comparator or operator that the store's translator does not support, the query raises LangChain's `OutputParserException` and runs no search.
 - If the retriever has no Permit client (no `api_key`, and not built with `from_permit_client`), the query raises `RuntimeError`.
 - An error from Permit's `get_user_permissions` is raised by the query.
 

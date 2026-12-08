@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any, Dict, List, Optional, cast
 
 import pytest
@@ -28,6 +29,7 @@ from langchain_community.vectorstores import Chroma
 from langchain_community.vectorstores.redis.schema import RedisModel
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_core.runnables import RunnableLambda
 from langchain_core.structured_query import (
@@ -635,3 +637,63 @@ async def test_default_prompt_offers_only_what_the_translator_accepts(
 
     assert f"`comp` ({comparators})" in recorder.prompts[0]
     assert f"`op` ({operators})" in recorder.prompts[0]
+
+
+def llm_answer(llm_filter: str) -> str:
+    return "```json\n" + json.dumps({"query": "cats", "filter": llm_filter}) + "\n```"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "llm_filter",
+    [
+        'eq("topic", "cats")',
+        'in("document_id", ["d1"])',
+        'not(eq("document_id", "d2"))',
+    ],
+    ids=["attribute", "comparator", "operator"],
+)
+async def test_default_query_constructor_refuses_what_the_prompt_did_not_offer(
+    chroma, searches, llm_filter
+):
+    retriever = make_retriever(
+        chroma,
+        ["d1"],
+        query_constructor=None,
+        llm=FakeListLLM(responses=[llm_answer(llm_filter)]),
+    )
+
+    with pytest.raises(OutputParserException):
+        await retriever.ainvoke("cats")
+    assert searches == []
+
+
+@pytest.mark.asyncio
+async def test_default_query_constructor_accepts_the_offered_attributes(
+    chroma, searches
+):
+    llm_filter = 'and(eq("resource_type", "document"), eq("document_id", "d1"))'
+    retriever = make_retriever(
+        chroma,
+        ["d1"],
+        query_constructor=None,
+        llm=FakeListLLM(responses=[llm_answer(llm_filter)]),
+    )
+
+    await retriever.ainvoke("cats")
+
+    assert searches == [
+        {
+            "filter": {
+                "$and": [
+                    {
+                        "$and": [
+                            {"resource_type": {"$eq": "document"}},
+                            {"document_id": {"$eq": "d1"}},
+                        ]
+                    },
+                    {"document_id": {"$eq": "d1"}},
+                ]
+            }
+        }
+    ]

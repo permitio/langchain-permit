@@ -125,6 +125,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ``ValueError`` if ``search_kwargs`` sets a key the translator writes on every
     query, such as ``filter``, because the permission filter would replace it.
 
+    The default query constructor offers the LLM the ``id_field`` and
+    ``resource_type`` attributes and the comparators and operators the translator
+    supports. A filter that uses anything else raises ``OutputParserException``
+    without searching.
+
     Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
     chains. Sync calls such as ``invoke``, ``batch`` and ``stream`` raise
     ``NotImplementedError`` without searching.
@@ -223,17 +228,23 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
         if not self.query_constructor:
             comparators = self.structured_query_translator.allowed_comparators
+            if comparators is None:
+                comparators = tuple(Comparator)
             operators = self.structured_query_translator.allowed_operators
+            if operators is None:
+                operators = tuple(Operator)
             prompt = get_query_constructor_prompt(
                 document_contents=f"Document of type {self.resource_type}",
                 attribute_info=metadata_field_info,
-                allowed_comparators=(
-                    tuple(Comparator) if comparators is None else comparators
-                ),
-                allowed_operators=tuple(Operator) if operators is None else operators,
+                allowed_comparators=comparators,
+                allowed_operators=operators,
                 enable_limit=self.enable_limit,
             )
-            output_parser = StructuredQueryOutputParser.from_components()
+            output_parser = StructuredQueryOutputParser.from_components(
+                allowed_comparators=comparators,
+                allowed_operators=operators,
+                allowed_attributes=[info.name for info in metadata_field_info],
+            )
             self.query_constructor = prompt | self.llm | output_parser
 
     @classmethod
