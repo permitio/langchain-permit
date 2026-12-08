@@ -1,6 +1,7 @@
 """LangchainPermit tools."""
 
 import asyncio
+import functools
 import inspect
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from langchain_core.callbacks import (
 )
 from langchain_core.tools import BaseTool
 from permit import Permit
+from permit.sync import Permit as BlockingPermit
 from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
 from langchain_permit.validator import JWTValidator
@@ -268,25 +270,39 @@ class LangchainPermissionsCheckTool(BaseTool):
     ) -> Dict[str, Union[bool, str]]:
         """Run the permission check with the async or the blocking Permit client.
 
-        check() is called in a worker thread, so a blocking client's PDP call never
-        holds up the event loop. An async client's check() only creates a coroutine
-        there, which is then awaited on the loop.
+        The async ``permit.Permit`` client's check() is awaited on the event loop.
+        Any other client's check(), the blocking ``permit.sync.Permit`` one included,
+        is called in a worker thread from the loop's default executor, so its PDP
+        call never holds up the loop; a coroutine it returns is awaited on the loop.
         """
         validated_user, validated_resource = self._validate_inputs(user, resource)
         try:
-            decision = await asyncio.to_thread(
+            check = functools.partial(
                 self.permit.check,
                 user=validated_user,
                 action=action,
                 resource=validated_resource,
                 context=context,
             )
+            if _is_async_permit_client(self.permit):
+                decision = check()
+            else:
+                decision = await asyncio.to_thread(check)
             if inspect.isawaitable(decision):
                 decision = await decision
         except Exception as error:
             logger.exception("Permit check failed; denying the permission")
             return {"allowed": False, "error": type(error).__name__}
         return {"allowed": decision is True}
+
+
+def _is_async_permit_client(client: object) -> bool:
+    """Whether client is the async ``permit.Permit``, whose check() never blocks.
+
+    ``permit.sync.Permit`` subclasses ``permit.Permit``, but its check() blocks. A
+    mock made with ``create_autospec`` passes isinstance for the class it copies.
+    """
+    return isinstance(client, Permit) and not isinstance(client, BlockingPermit)
 
 
 def _run_coroutine(coroutine: Coroutine[Any, Any, T]) -> T:

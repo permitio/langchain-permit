@@ -195,7 +195,7 @@ asyncio.run(main())
 
 The tool returns `{"allowed": True}` only when Permit's `check` returns `True`, and exactly `{"allowed": False}` when Permit denies the action. When the call to Permit fails, for example because the PDP is unreachable, it returns `{"allowed": False, "error": "<exception class name>"}`, such as `{"allowed": False, "error": "PermitConnectionError"}`, and logs the exception with its traceback at `ERROR` level on the `langchain_permit.tools` logger. Check for the `error` key to tell a failed check from a denial. A malformed `user` or `resource` raises `ValueError` without calling Permit.
 
-The tool accepts the async `permit.Permit` client and the blocking `permit.sync.Permit` client. It calls `check` in a worker thread, so a blocking client does not hold up the event loop.
+The tool accepts the async `permit.Permit` client and the blocking `permit.sync.Permit` client. It awaits the async client's `check` on the event loop, and calls any other client's `check` in a worker thread from the loop's default executor, so a blocking client does not hold up the event loop.
 
 Check out `langchain_permit/examples/demo_scripts/demo_permissions_check.py` for a runnable demonstration.
 

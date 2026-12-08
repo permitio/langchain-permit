@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict
 from unittest.mock import MagicMock, create_autospec
 
@@ -160,7 +161,33 @@ def test_permission_check_works_with_the_blocking_permit_client(allowed: bool) -
 
 
 @pytest.mark.asyncio
-async def test_permission_check_ainvoke_runs_a_blocking_client_off_the_loop() -> None:
+async def test_permission_check_ainvoke_awaits_an_async_client_on_the_loop() -> None:
+    loop = asyncio.get_running_loop()
+    executor = ThreadPoolExecutor(max_workers=1)
+    loop.set_default_executor(executor)
+    release_worker = threading.Event()
+    busy_worker = loop.run_in_executor(None, release_worker.wait)
+    tool = LangchainPermissionsCheckTool(permit=_permit_client(True))
+
+    try:
+        result = await asyncio.wait_for(tool.ainvoke(_check_input()), timeout=2)
+    finally:
+        release_worker.set()
+        await busy_worker
+        executor.shutdown()
+
+    assert result == {"allowed": True}
+
+
+@pytest.mark.parametrize(
+    "client",
+    [create_autospec(BlockingPermit, instance=True), MagicMock()],
+    ids=["permit.sync.Permit", "duck-typed"],
+)
+@pytest.mark.asyncio
+async def test_permission_check_ainvoke_runs_a_blocking_client_off_the_loop(
+    client: MagicMock,
+) -> None:
     check_started = threading.Event()
     loop_ran_during_check = threading.Event()
 
@@ -173,7 +200,6 @@ async def test_permission_check_ainvoke_runs_a_blocking_client_off_the_loop() ->
             await asyncio.sleep(0.001)
         loop_ran_during_check.set()
 
-    client = create_autospec(BlockingPermit, instance=True)
     client.check.side_effect = blocking_check
     tool = LangchainPermissionsCheckTool(permit=client)
 
