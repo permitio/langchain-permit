@@ -362,15 +362,40 @@ class SubclassOfOpenSearchTranslator(OpenSearchTranslator):
     pass
 
 
-def test_search_kwargs_check_covers_subclasses_of_the_translator():
-    store = object.__new__(OpenSearchVectorSearch)
-
+def test_search_kwargs_check_covers_subclasses_of_the_translator_on_any_store(
+    chroma,
+):
     with pytest.raises(ValueError, match="search_kwargs sets 'boolean_filter', which"):
         make_retriever(
-            store,
+            chroma,
             ["d1"],
             structured_query_translator=SubclassOfOpenSearchTranslator(),
             search_kwargs={"boolean_filter": {"term": {"a": "b"}}},
+        )
+
+
+class TranslatorOfYourOwn(PineconeTranslator):
+    """Stands in for a structured_query_translator written for the store."""
+
+
+@pytest.mark.parametrize(
+    ("store_type", "key", "value"),
+    [
+        (OpenSearchVectorSearch, "boolean_filter", {"term": {"a": "b"}}),
+        (ElasticsearchStore, "custom_query", lambda body, query: body),
+    ],
+)
+def test_search_kwargs_check_covers_a_translator_of_your_own_on_the_store(
+    store_type, key, value
+):
+    store = object.__new__(store_type)
+
+    with pytest.raises(ValueError, match=f"search_kwargs sets '{key}', which"):
+        make_retriever(
+            store,
+            ["d1"],
+            structured_query_translator=TranslatorOfYourOwn(),
+            search_kwargs={key: value},
         )
 
 

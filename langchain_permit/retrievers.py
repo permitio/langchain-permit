@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Any, Dict, List, Optional, Self, Type
+from typing import Any, Dict, List, Optional, Self, Tuple, Type
 
 from langchain.chains.query_constructor.base import (
     StructuredQueryOutputParser,
@@ -104,13 +104,15 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
     }
 
 
-def _search_kwargs_that_drop_the_filter() -> Dict[Type[Visitor], Dict[str, str]]:
-    """Maps builtin translators to the ``search_kwargs`` keys that drop their filter.
+def _search_kwargs_that_drop_the_filter() -> List[
+    Tuple[Type[VectorStore], Type[Visitor], Dict[str, str]]
+]:
+    """Lists the stores whose ``search_kwargs`` keys can drop the permission filter.
 
-    Each translator writes the permission filter into one search argument. With
-    these keys set, the stores that use the translator ignore or replace that
-    argument, so the search may run without the permission filter. Keys that only
-    narrow the search or tune its ranking are not listed.
+    Each entry is a store, the builtin translator LangChain pairs with it, and the
+    keys with which the store ignores or replaces the search argument that holds
+    the permission filter, so the search may run without it. Keys that only narrow
+    the search or tune its ranking are not listed.
     """
     from langchain_community.query_constructors.elasticsearch import (
         ElasticsearchTranslator,
@@ -118,28 +120,34 @@ def _search_kwargs_that_drop_the_filter() -> Dict[Type[Visitor], Dict[str, str]]
     from langchain_community.query_constructors.opensearch import (
         OpenSearchTranslator,
     )
+    from langchain_community.vectorstores import (
+        ElasticsearchStore,
+        OpenSearchVectorSearch,
+    )
 
     ignores_filter = (
         "makes OpenSearchVectorSearch ignore the 'filter' argument that holds the "
         "permission filter"
     )
-    return {
-        OpenSearchTranslator: {
-            "boolean_filter": ignores_filter,
-            "efficient_filter": ignores_filter,
-            "lucene_filter": ignores_filter,
-            "subquery_clause": (
-                "with the value 'filter' makes OpenSearchVectorSearch replace the "
-                "permission filter with the k-NN query"
-            ),
-        },
-        ElasticsearchTranslator: {
-            "custom_query": (
-                "lets a function replace the Elasticsearch query body that holds "
-                "the permission filter"
-            ),
-        },
+    opensearch_keys = {
+        "boolean_filter": ignores_filter,
+        "efficient_filter": ignores_filter,
+        "lucene_filter": ignores_filter,
+        "subquery_clause": (
+            "with the value 'filter' makes OpenSearchVectorSearch replace the "
+            "permission filter with the k-NN query"
+        ),
     }
+    elasticsearch_keys = {
+        "custom_query": (
+            "lets a function replace the Elasticsearch query body that holds "
+            "the permission filter"
+        ),
+    }
+    return [
+        (OpenSearchVectorSearch, OpenSearchTranslator, opensearch_keys),
+        (ElasticsearchStore, ElasticsearchTranslator, elasticsearch_keys),
+    ]
 
 
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
@@ -169,6 +177,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     filter would replace it, or a key that makes the store ignore or replace the
     permission filter: ``boolean_filter``, ``efficient_filter``, ``lucene_filter``
     or ``subquery_clause`` with OpenSearch, and ``custom_query`` with Elasticsearch.
+    Those keys are checked for LangChain's ``OpenSearchVectorSearch`` and
+    ``ElasticsearchStore`` whatever the translator, and for LangChain's OpenSearch
+    and Elasticsearch translators and their subclasses on any store.
 
     The default query constructor offers the LLM the ``id_field`` and
     ``resource_type`` attributes and the comparators and operators the translator
@@ -258,8 +269,12 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     @model_validator(mode="after")
     def _refuse_search_kwargs_that_drop_the_permission_filter(self) -> Self:
         translator = self.structured_query_translator
-        for translator_type, reasons in _search_kwargs_that_drop_the_filter().items():
-            if not isinstance(translator, translator_type):
+        refused = _search_kwargs_that_drop_the_filter()
+        for store_type, translator_type, reasons in refused:
+            if not (
+                isinstance(self.vectorstore, store_type)
+                or isinstance(translator, translator_type)
+            ):
                 continue
             dropping = sorted(set(reasons) & set(self.search_kwargs))
             if dropping:

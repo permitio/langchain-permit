@@ -328,7 +328,7 @@ For these stores, pass a `structured_query_translator` of your own that builds t
 
 `search_kwargs` sets a key that the translator writes on every query to restrict the search to the permitted documents, such as `filter` with Chroma. The permission filter would replace that value, so express the restriction in a custom `query_constructor` or through an option of the vector store instead.
 
-`search_kwargs` sets a key that makes the store ignore or replace the permission filter. The retriever checks these keys when the translator is LangChain's OpenSearch or Elasticsearch translator, or a subclass of one:
+`search_kwargs` sets a key that makes the store ignore or replace the permission filter. The retriever checks these keys when the vector store is LangChain's `OpenSearchVectorSearch` or `ElasticsearchStore` from `langchain_community`, whatever the translator, or when the translator is LangChain's OpenSearch or Elasticsearch translator, or a subclass of either:
 
 | Store | Keys | Why the key is refused |
 | --- | --- | --- |
