@@ -241,6 +241,7 @@ def test_jwks_fetch_has_a_timeout(endpoint: FakeJWKSEndpoint) -> None:
         "http://idp.example/.well-known/jwks.json",
         "http://localhost.attacker.example/jwks.json",
         "http://127.0.0.1.attacker.example/jwks.json",
+        "http://10.0.0.1/jwks.json",
         "ftp://idp.example/jwks.json",
         "file:///etc/jwks.json",
     ],
