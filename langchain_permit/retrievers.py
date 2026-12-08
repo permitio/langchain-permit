@@ -418,7 +418,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
 class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
     """
-    Data protection retriever that uses the ensemble capabilities to process permissions filtering after receiving results. Use Permit's `filter_objects` to filter the RAG resources with fine-grained authorization.
+    Data protection retriever that uses the ensemble capabilities to process permissions
+    filtering after receiving results. Use Permit's `filter_objects` to filter the RAG
+    resources with fine-grained authorization.
     """
 
     # Instance configuration
