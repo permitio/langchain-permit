@@ -10,6 +10,8 @@ authors = []
 readme = "README.md"
 repository = "https://github.com/permitio/langchain-permit"
 license = "MIT"
+# The demo scripts need dev-only packages, so they stay in the repository and are not shipped.
+exclude = ["langchain_permit/examples"]
 
 [tool.mypy]
 disallow_untyped_defs = "True"
