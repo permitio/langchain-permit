@@ -247,7 +247,7 @@ class FakeJWKSEndpoint:
         self.final_url = final_url
         self.status_code = 200
         self.delay = 0.0
-        self.error: Optional[Exception] = None
+        self.error: Optional[BaseException] = None
         self.calls: List[Dict[str, Any]] = []
 
     def __call__(self, url: str, **kwargs: Any) -> requests.Response:
@@ -795,6 +795,28 @@ def test_failed_first_fetch_is_retried_only_after_the_refetch_interval(
     assert len(endpoint.calls) == 1
 
     clock.advance(0.5)
+    claims = _claims()
+    assert validator.validate(_token(claims)) == claims
+    assert len(endpoint.calls) == 2
+
+
+def test_interrupted_fetch_counts_as_a_failed_fetch(
+    endpoint: FakeJWKSEndpoint, clock: FakeClock
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    endpoint.error = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        validator.validate(_token())
+    endpoint.error = None
+
+    retry_refused = (
+        "JWKS fetch failed 0 s ago (KeyboardInterrupt); next attempt allowed in 30 s"
+    )
+    with pytest.raises(ValueError, match=re.escape(retry_refused)):
+        validator.validate(_token())
+    assert len(endpoint.calls) == 1
+
+    clock.advance(validator_module.JWKS_MIN_REFETCH_INTERVAL_SECONDS)
     claims = _claims()
     assert validator.validate(_token(claims)) == claims
     assert len(endpoint.calls) == 2

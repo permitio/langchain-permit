@@ -234,7 +234,7 @@ class JWTValidator:
             self._last_fetch_attempt = now
             try:
                 jwks = self._fetch_jwks()
-            except Exception as error:
+            except BaseException as error:
                 self._last_fetch_error = str(error) or type(error).__name__
                 raise
             self._last_fetch_error = None
