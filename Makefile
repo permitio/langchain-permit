@@ -23,6 +23,8 @@ integration_test integration_tests:
 # LINTING AND FORMATTING
 ######################
 
+# Install the groups these targets use: poetry install --with lint,typing,test,dev,codespell
+
 # Define a variable for Python and notebook files.
 PYTHON_FILES=.
 lint format: PYTHON_FILES=.
