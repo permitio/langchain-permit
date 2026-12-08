@@ -35,10 +35,10 @@ async def main():
     }
     resource = {"type": RESOURCE_TYPE, "key": "doc123", "tenant": "techcorp"}
 
-    # 4. Use the async _arun to avoid nested event loops
+    # 4. Run the check through the tool's public async interface
     try:
-        allowed_result = await permissions_checker._arun(
-            user=user, action=DEFAULT_ACTION, resource=resource
+        allowed_result = await permissions_checker.ainvoke(
+            {"user": user, "action": DEFAULT_ACTION, "resource": resource}
         )
         print(f"✅ Permission check result: {allowed_result}")
     except Exception as e:

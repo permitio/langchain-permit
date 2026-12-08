@@ -18,8 +18,7 @@ async def main():
 
     # 2. Validate the token
     try:
-        # _arun calls the async JWT validation logic
-        claims = await jwt_validator._arun(TEST_JWT_TOKEN)
+        claims = await jwt_validator.ainvoke({"jwt_token": TEST_JWT_TOKEN})
         print("✅ Token validated successfully!")
         print("Decoded Claims:", claims)
     except Exception as e:
