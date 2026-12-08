@@ -47,7 +47,7 @@ JWKS_URL=http://localhost:3458/.well-known/jwks.json  # For JWT validation
 OPENAI_API_KEY=sk-...                 # If using OpenAI embeddings or chat models
 ```
 
-The demo scripts in `langchain_permit/examples/demo_scripts/` read these variables; the JWT demo also reads `TEST_JWT_TOKEN`.
+The demo scripts in `langchain_permit/examples/demo_scripts/` read these variables; the JWT demo also reads `TEST_JWT_TOKEN`, and the SelfQuery demo reads `OPENAI_CHAT_MODEL` (default `gpt-6-luna`).
 
 For usage, you’ll want to confirm your PDP is running, or you have Permit.io set up to match your policy configuration (resource types, roles, etc.). See [Permit Docs](https://docs.permit.io/concepts/pdp/overview/) for more on setting up the PDP container and writing policy rules.
 
@@ -127,7 +127,9 @@ except ValueError as e:
 ### Notes
 
 - **JWKS Requirement**: You must provide either a `jwks_url` or `jwks_json` when initializing the tool. The JWKS must contain a key matching the token's `kid` for `validate` to work.
-- **Token Flexibility**: The `token` parameter is optional during initialization. If not provided, you must pass a token to `validate` or `get_claims`.
+- **JWKS URL**: `jwks_url` must use `https`. Plain `http` is accepted only for `localhost` or a loopback address such as `127.0.0.1`; any other `http` URL raises `ValueError` when the tool is created. The tool fetches the JWKS with a 10-second timeout and caches it for 5 minutes, fetching it again early when a token names a `kid` the cached copy lacks.
+- **Checked Claims**: `validate` accepts only RS256-signed tokens that carry an `exp` claim. Pass `audience=` and `issuer=` when creating the tool to also require a matching `aud` and `iss`. A token with an `aud` claim fails validation unless `audience=` is set.
+- **Token Flexibility**: The `token` parameter is optional during initialization. If not provided, you must pass a token to `validate` or `get_claims`. When the tool is called through LangChain (`invoke`, `ainvoke` or an agent), `jwt_token` may be omitted to validate the token given at initialization.
 - **Validation vs. Claims Extraction**: `validate` verifies the token's signature, while `get_claims` extracts claims without verification (use with trusted tokens only).
 - **Error Handling**: Always wrap calls in `try-except` blocks to handle `ValueError` exceptions (e.g., invalid token, unreachable JWKS URL).
 
@@ -163,6 +165,8 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+The tool returns `{"allowed": True}` only when Permit's `check` returns `True`. It returns `{"allowed": False}` when Permit denies the action, and also when the call to Permit fails, for example because the PDP is unreachable; the failure is logged as a warning. A malformed `user` or `resource` raises `ValueError` without calling Permit.
 
 Check out `langchain_permit/examples/demo_scripts/demo_permissions_check.py` for a runnable demonstration.
 

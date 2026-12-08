@@ -43,7 +43,7 @@ except ValueError as e:
 # Case 4: Invalid JWKs URL
 print("\nTesting Case 4: Invalid JWKs URL")
 validator_invalid_url = JWTValidator(
-    jwks_url="http://invalid-url.example.com/jwks.json")
+    jwks_url="https://invalid-url.example.com/jwks.json")
 try:
     jwks_invalid_url = validator_invalid_url._fetch_jwks()
     print("JWKs from invalid URL:", jwks_invalid_url)
