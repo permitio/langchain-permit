@@ -192,8 +192,8 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     enable_limit: bool = Field(
         default=False,
         description=(
-            "Whether the default query constructor lets the LLM set how many "
-            "documents to retrieve"
+            "Whether the default query constructor's prompt offers the LLM a limit "
+            "on the number of documents to retrieve"
         ),
     )
 
