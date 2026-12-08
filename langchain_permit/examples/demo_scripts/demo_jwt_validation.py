@@ -12,7 +12,7 @@ JWKS_URL = os.getenv("JWKS_URL", "")
 
 
 async def main():
-    print("Test Token JWt =====>", JWKS_URL)
+    print("JWKS URL:", JWKS_URL)
     # 1. Initialize the JWT validation tool
     jwt_validator = LangchainJWTValidationTool(jwks_url=JWKS_URL)
 
