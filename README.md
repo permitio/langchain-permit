@@ -134,12 +134,14 @@ except ValueError as e:
 ### Permission Check Tool
 
 ```python
+import asyncio
+
 from permit import Permit
 from langchain_permit.tools import LangchainPermissionsCheckTool
 
 permit_client = Permit(
     token="permit_api_key_here",
-    pdp="http://localhost:7766" # or your real deployment url
+    pdp="http://localhost:7766",  # or your real deployment url
 )
 
 permissions_checker = LangchainPermissionsCheckTool(
@@ -147,16 +149,22 @@ permissions_checker = LangchainPermissionsCheckTool(
     permit=permit_client,
 )
 
-# In an async context:
-# result = await permissions_checker._arun(
-#     user={"key": "user123"},
-#     action="read",
-#     resource={"type": "Document", "key": "doc123", "tenant": "default"}
-# )
-# print("Permission check result:", result)
+
+async def main() -> None:
+    result = await permissions_checker.ainvoke(
+        {
+            "user": {"key": "user123"},
+            "action": "read",
+            "resource": {"type": "Document", "key": "doc123", "tenant": "default"},
+        }
+    )
+    print("Permission check result:", result)
+
+
+asyncio.run(main())
 ```
 
-Check out `examples/demo_permissions_check.py` for a runnable demonstration.
+Check out `langchain_permit/examples/demo_scripts/demo_permissions_check.py` for a runnable demonstration.
 
 ### PermitSelfQueryRetriever
 
