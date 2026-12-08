@@ -83,16 +83,18 @@ def _refuse_unsafe_hop(url: str, *, redirected: bool) -> None:
         raise ValueError(_INSECURE_JWKS_URL)
     if urlsplit(url).scheme == "http" and select_proxy(url, get_environ_proxies(url)):
         host = urlsplit(url).hostname
+        through_a_proxy = (
+            "through a proxy from HTTP_PROXY, ALL_PROXY (in either case) or the "
+            "system proxy settings, which could replace the keys: "
+            f"add {host} to NO_PROXY"
+        )
         if redirected:
             raise ValueError(
                 f"jwks_url redirected to plain http on {host}, and requests would "
-                "send that request through the proxy from HTTP_PROXY or ALL_PROXY, "
-                f"which could replace the keys: add {host} to NO_PROXY"
+                f"send that request {through_a_proxy}"
             )
         raise ValueError(
-            "jwks_url is plain http, and requests would send it through the proxy "
-            "from HTTP_PROXY or ALL_PROXY, which could replace the keys: "
-            f"add {host} to NO_PROXY"
+            f"jwks_url is plain http, and requests would send it {through_a_proxy}"
         )
 
 
@@ -120,7 +122,8 @@ class JWTValidator:
     Args:
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
             when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1,
-            and only without a proxy: with HTTP_PROXY or ALL_PROXY set, NO_PROXY
+            and only without a proxy: if HTTP_PROXY, ALL_PROXY (in either case) or
+            the system proxy settings give requests a proxy for the URL, NO_PROXY
             must name the host. The same rules apply to every redirect target,
             which is checked before it is requested, and at most
             ``JWKS_MAX_REDIRECTS`` redirects are followed. Takes precedence over

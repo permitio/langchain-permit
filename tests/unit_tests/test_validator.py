@@ -501,7 +501,17 @@ LOOPBACK_JWKS_URLS = [
 ]
 
 
-@pytest.mark.parametrize("variable", ["HTTP_PROXY", "ALL_PROXY"])
+def _proxied_jwks_url_refused(host: str) -> str:
+    return (
+        "jwks_url is plain http, and requests would send it through a proxy from "
+        "HTTP_PROXY, ALL_PROXY (in either case) or the system proxy settings, which "
+        f"could replace the keys: add {host} to NO_PROXY"
+    )
+
+
+@pytest.mark.parametrize(
+    "variable", ["HTTP_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"]
+)
 @pytest.mark.parametrize(("host", "url"), LOOPBACK_JWKS_URLS)
 def test_plain_http_jwks_url_that_would_go_through_a_proxy_is_not_fetched(
     monkeypatch: pytest.MonkeyPatch, variable: str, host: str, url: str
@@ -510,9 +520,37 @@ def test_plain_http_jwks_url_that_would_go_through_a_proxy_is_not_fetched(
     monkeypatch.setattr("langchain_permit.validator.requests.get", endpoint)
     monkeypatch.setenv(variable, PROXY)
 
-    with pytest.raises(ValueError, match=f"add {re.escape(host)} to NO_PROXY"):
+    with pytest.raises(ValueError, match=re.escape(_proxied_jwks_url_refused(host))):
         JWTValidator(jwks_url=url).validate(_token())
     assert endpoint.calls == []
+
+
+@pytest.fixture
+def system_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Makes requests find PROXY in the system proxy settings, with no exceptions."""
+    monkeypatch.setattr(
+        requests.utils, "getproxies", lambda: {"http": PROXY, "https": PROXY}
+    )
+    monkeypatch.setattr(requests.utils, "proxy_bypass", lambda host: False)
+
+
+@pytest.mark.usefixtures("system_proxy")
+@pytest.mark.parametrize(("host", "url"), LOOPBACK_JWKS_URLS)
+def test_plain_http_jwks_url_behind_a_system_proxy_goes_direct_only_with_no_proxy(
+    monkeypatch: pytest.MonkeyPatch, host: str, url: str
+) -> None:
+    network = FakeNetwork({url: JWKS})
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+
+    with pytest.raises(ValueError, match=re.escape(_proxied_jwks_url_refused(host))):
+        JWTValidator(jwks_url=url).validate(_token())
+    assert network.requested == []
+
+    monkeypatch.setenv("NO_PROXY", host)
+    claims = _claims()
+    assert JWTValidator(jwks_url=url).validate(_token(claims)) == claims
+    assert network.requested == [url]
+    assert network.proxies == [None]
 
 
 @pytest.mark.parametrize(("host", "url"), LOOPBACK_JWKS_URLS)
@@ -544,8 +582,9 @@ def test_jwks_redirect_to_plain_http_through_a_proxy_is_refused_unsent(
     monkeypatch.setenv("NO_PROXY", "localhost")
     refused = (
         "jwks_url redirected to plain http on 127.0.0.1, and requests would send "
-        "that request through the proxy from HTTP_PROXY or ALL_PROXY, which could "
-        "replace the keys: add 127.0.0.1 to NO_PROXY"
+        "that request through a proxy from HTTP_PROXY, ALL_PROXY (in either case) "
+        "or the system proxy settings, which could replace the keys: add 127.0.0.1 "
+        "to NO_PROXY"
     )
 
     with pytest.raises(ValueError, match=re.escape(refused)):
