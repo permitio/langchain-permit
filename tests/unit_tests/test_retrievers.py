@@ -339,22 +339,23 @@ def test_search_kwargs_key_the_translator_writes_is_refused(chroma, translator, 
 
 
 @pytest.mark.parametrize(
-    ("store_type", "key"),
+    ("store_type", "key", "value"),
     [
-        (OpenSearchVectorSearch, "boolean_filter"),
-        (OpenSearchVectorSearch, "efficient_filter"),
-        (OpenSearchVectorSearch, "lucene_filter"),
-        (ElasticsearchStore, "custom_query"),
+        (OpenSearchVectorSearch, "boolean_filter", {"term": {"a": "b"}}),
+        (OpenSearchVectorSearch, "efficient_filter", {"term": {"a": "b"}}),
+        (OpenSearchVectorSearch, "lucene_filter", {"term": {"a": "b"}}),
+        (OpenSearchVectorSearch, "subquery_clause", "filter"),
+        (ElasticsearchStore, "custom_query", lambda body, query: body),
     ],
 )
 def test_search_kwargs_key_that_makes_the_store_drop_the_filter_is_refused(
-    store_type, key
+    store_type, key, value
 ):
     # The real store class, so LangChain picks its builtin translator.
     store = object.__new__(store_type)
 
     with pytest.raises(ValueError, match=f"search_kwargs sets '{key}', which"):
-        make_retriever(store, ["d1"], search_kwargs={key: {"term": {"a": "b"}}})
+        make_retriever(store, ["d1"], search_kwargs={key: value})
 
 
 class SubclassOfOpenSearchTranslator(OpenSearchTranslator):
@@ -375,7 +376,7 @@ def test_search_kwargs_check_covers_subclasses_of_the_translator():
 
 def test_search_kwargs_that_narrow_an_opensearch_search_are_accepted():
     store = object.__new__(OpenSearchVectorSearch)
-    search_kwargs = {"k": 3, "score_threshold": 0.5, "subquery_clause": "should"}
+    search_kwargs = {"k": 3, "score_threshold": 0.5}
 
     retriever = make_retriever(store, ["d1"], search_kwargs=search_kwargs)
 

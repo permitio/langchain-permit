@@ -333,6 +333,7 @@ For these stores, pass a `structured_query_translator` of your own that builds t
 | Store | Keys | Why the key is refused |
 | --- | --- | --- |
 | OpenSearch | `boolean_filter`, `efficient_filter`, `lucene_filter` | With one of these set, `OpenSearchVectorSearch` ignores its `filter` argument, which holds the permission filter. |
+| OpenSearch | `subquery_clause` | With the value `filter`, `OpenSearchVectorSearch` replaces the permission filter with the k-NN query. |
 | Elasticsearch | `custom_query` | The function replaces the query body that holds the permission filter. |
 
 Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `lambda_mult`, `score_threshold` or Pinecone's `namespace`, are accepted. To narrow the search with a condition of your own, add it to the structured filter with a custom `query_constructor`.

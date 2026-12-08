@@ -128,6 +128,10 @@ def _search_kwargs_that_drop_the_filter() -> Dict[Type[Visitor], Dict[str, str]]
             "boolean_filter": ignores_filter,
             "efficient_filter": ignores_filter,
             "lucene_filter": ignores_filter,
+            "subquery_clause": (
+                "with the value 'filter' makes OpenSearchVectorSearch replace the "
+                "permission filter with the k-NN query"
+            ),
         },
         ElasticsearchTranslator: {
             "custom_query": (
@@ -163,8 +167,8 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     stores. It also raises ``ValueError`` if ``search_kwargs`` sets a key the
     translator writes on every query, such as ``filter``, because the permission
     filter would replace it, or a key that makes the store ignore or replace the
-    permission filter: ``boolean_filter``, ``efficient_filter`` or ``lucene_filter``
-    with OpenSearch, and ``custom_query`` with Elasticsearch.
+    permission filter: ``boolean_filter``, ``efficient_filter``, ``lucene_filter``
+    or ``subquery_clause`` with OpenSearch, and ``custom_query`` with Elasticsearch.
 
     The default query constructor offers the LLM the ``id_field`` and
     ``resource_type`` attributes and the comparators and operators the translator
