@@ -25,6 +25,7 @@ from langchain_community.query_constructors.timescalevector import (
 from langchain_community.query_constructors.vectara import VectaraTranslator
 from langchain_community.vectorstores import Chroma
 from langchain_community.vectorstores.redis.schema import RedisModel
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_core.runnables import RunnableLambda
@@ -89,6 +90,16 @@ class FakePermitHoldingFirstAnswer(FakePermit):
             self.first_grant_read.set()
             await self.release_first_answer.wait()
         return permissions
+
+
+class PromptRecorder(BaseCallbackHandler):
+    def __init__(self) -> None:
+        self.prompts: List[str] = []
+
+    def on_llm_start(
+        self, serialized: Dict[str, Any], prompts: List[str], **kwargs: Any
+    ) -> None:
+        self.prompts.extend(prompts)
 
 
 @pytest.fixture
@@ -551,3 +562,28 @@ async def test_from_permit_client_restricts_search_to_permitted_ids(chroma, sear
     await retriever.ainvoke("cats")
 
     assert searches == [{"filter": {"document_id": {"$eq": "d1"}}}]
+
+
+NO_FILTER_ANSWER = '```json\n{"query": "cats", "filter": "NO_FILTER"}\n```'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enable_limit", [False, True])
+async def test_enable_limit_decides_whether_the_llm_is_offered_a_limit(
+    chroma, searches, enable_limit
+):
+    recorder = PromptRecorder()
+    retriever = await PermitSelfQueryRetriever.from_permit_client(
+        permit_client=cast(Permit, FakePermit(["d1"])),
+        user={"key": "user-1"},
+        resource_type=RESOURCE_TYPE,
+        action=ACTION,
+        llm=FakeListLLM(responses=[NO_FILTER_ANSWER]),
+        vectorstore=chroma,
+        enable_limit=enable_limit,
+    )
+
+    await retriever.ainvoke("cats", config={"callbacks": [recorder]})
+
+    assert ('"limit"' in recorder.prompts[0]) is enable_limit
+    assert searches == ONLY_D1

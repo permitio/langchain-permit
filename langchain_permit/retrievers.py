@@ -144,7 +144,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         ..., description="Vector store for document retrieval"
     )
     enable_limit: bool = Field(
-        default=False, description="Whether to enable limit in queries"
+        default=False,
+        description=(
+            "Whether the default query constructor lets the LLM set how many "
+            "documents to retrieve"
+        ),
     )
 
     query_constructor: Optional[Any] = Field(default=None, alias="llm_chain")
@@ -214,6 +218,7 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
             prompt = get_query_constructor_prompt(
                 document_contents=f"Document of type {self.resource_type}",
                 attribute_info=metadata_field_info,
+                enable_limit=self.enable_limit,
             )
             output_parser = StructuredQueryOutputParser.from_components()
             self.query_constructor = prompt | self.llm | output_parser
