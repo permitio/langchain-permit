@@ -1,9 +1,18 @@
 import os
-from typing import Any, List, Optional, Dict, Callable
+from typing import Any, List, Optional, Dict, Callable, Tuple
 from pydantic import BaseModel, Field, field_validator, PrivateAttr, ConfigDict
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
+from langchain_core.structured_query import (
+    Comparator,
+    Comparison,
+    FilterDirective,
+    Operation,
+    Operator,
+    StructuredQuery,
+    Visitor,
+)
 from langchain.retrievers import SelfQueryRetriever, EnsembleRetriever
 from permit import Permit, User, Action, Context
 import asyncio
@@ -14,6 +23,69 @@ from langchain.chains.query_constructor.base import (
     get_query_constructor_prompt,
 )
 from langchain.chains.query_constructor.schema import AttributeInfo
+
+
+class _PermittedIdsTranslator(Visitor):
+    """Restricts every structured query to the resource IDs the user may access.
+
+    Wraps the vector store's own translator and adds the restriction in LangChain's
+    filter language, so the store applies it during the search on any supported store.
+    """
+
+    def __init__(self, base: Visitor, retriever: "PermitSelfQueryRetriever") -> None:
+        self.base = base
+        self.retriever = retriever
+        self.allowed_comparators = base.allowed_comparators
+        self.allowed_operators = base.allowed_operators
+
+    def visit_operation(self, operation: Operation) -> Any:
+        return self.base.visit_operation(operation)
+
+    def visit_comparison(self, comparison: Comparison) -> Any:
+        return self.base.visit_comparison(comparison)
+
+    def visit_structured_query(
+        self, structured_query: StructuredQuery
+    ) -> Tuple[str, Dict[str, Any]]:
+        permitted = self._permitted_ids_filter()
+        if structured_query.filter is None:
+            combined = permitted
+        else:
+            combined = Operation(
+                operator=Operator.AND, arguments=[structured_query.filter, permitted]
+            )
+        return self.base.visit_structured_query(
+            StructuredQuery(
+                query=structured_query.query,
+                filter=combined,
+                limit=structured_query.limit,
+            )
+        )
+
+    def _permitted_ids_filter(self) -> FilterDirective:
+        retriever = self.retriever
+        if not retriever._allowed_ids_initialized:
+            raise RuntimeError(
+                "Allowed IDs not initialized. Call initialize_allowed_ids() first."
+            )
+        if not retriever._allowed_ids:
+            raise RuntimeError(
+                f"The user has no permitted '{retriever.resource_type}' resources; "
+                "refusing to run a vector search without the permission filter."
+            )
+        ids = retriever._allowed_ids
+        comparators = self.base.allowed_comparators
+        if comparators is None or Comparator.IN in comparators:
+            return Comparison(
+                comparator=Comparator.IN, attribute=retriever.id_field, value=ids
+            )
+        matches: List[FilterDirective] = [
+            Comparison(comparator=Comparator.EQ, attribute=retriever.id_field, value=i)
+            for i in ids
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        return Operation(operator=Operator.OR, arguments=matches)
 
 
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
@@ -39,7 +111,6 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     query_constructor: Optional[Any] = Field(default=None, alias="llm_chain")
     search_type: str = "similarity"
     search_kwargs: dict = Field(default_factory=dict)
-    structured_query_translator: Optional[Any] = None
     verbose: bool = False
     use_original_query: bool = False
 
@@ -80,9 +151,9 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
             output_parser = StructuredQueryOutputParser.from_components()
             self.query_constructor = prompt | self.llm | output_parser
 
-        # Create structured query translator if not provided
-        if not self.structured_query_translator:
-            self.structured_query_translator = self._create_translator()
+        self.structured_query_translator = _PermittedIdsTranslator(
+            base=self.structured_query_translator, retriever=self
+        )
 
     @classmethod
     async def from_permit_client(
@@ -137,13 +208,14 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         output_parser = StructuredQueryOutputParser.from_components()
         instance.query_constructor = prompt | instance.llm | output_parser
 
-        instance.structured_query_translator = instance._create_translator()
-
         return instance
 
     async def _get_permitted_ids(self) -> List[str]:
         if not self._permit_client:
-            return []
+            raise RuntimeError(
+                "PermitSelfQueryRetriever has no Permit client: pass api_key, "
+                "or create it with PermitSelfQueryRetriever.from_permit_client()."
+            )
 
         permissions = await self._permit_client.get_user_permissions(
             user=self.user, resource_types=[self.resource_type]
@@ -163,43 +235,6 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
         return allowed_ids
 
-    def _create_translator(self):
-        base_translator = self.vectorstore.as_query_transformer()
-
-        class PermissionQueryTranslator:
-            def __init__(self, retriever):
-                self.retriever = retriever
-
-            def visit_structured_query(self, structured_query):
-                if not self.retriever._allowed_ids_initialized:
-                    raise RuntimeError(
-                        "Allowed IDs not initialized. Call initialize_allowed_ids() first."
-                    )
-                if self.retriever._allowed_ids:
-                    if not structured_query.filter:
-                        structured_query.filter = {
-                            self.retriever.id_field: {
-                                "$in": self.retriever._allowed_ids
-                            }
-                        }
-                    else:
-                        structured_query.filter = {
-                            "$and": [
-                                structured_query.filter,
-                                {
-                                    self.retriever.id_field: {
-                                        "$in": self.retriever._allowed_ids
-                                    }
-                                },
-                            ]
-                        }
-
-                new_kwargs = base_translator(structured_query)
-                new_query = structured_query.query
-                return new_query, new_kwargs
-
-        return PermissionQueryTranslator(self)
-
     async def initialize_allowed_ids(self):
         """Initialize allowed_ids asynchronously if not already done."""
         if not self._allowed_ids_initialized:
@@ -211,6 +246,8 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ) -> List[Document]:
 
         await self.initialize_allowed_ids()
+        if not self._allowed_ids:
+            return []
 
         try:
             docs = await super()._aget_relevant_documents(
