@@ -1,8 +1,19 @@
+import logging
 import os
-from typing import Any, List, Optional, Dict, Callable, Tuple
-from pydantic import BaseModel, Field, field_validator, PrivateAttr, ConfigDict
-from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from typing import Any, Dict, List, Optional
+
+from langchain.chains.query_constructor.base import (
+    StructuredQueryOutputParser,
+    get_query_constructor_prompt,
+)
+from langchain.chains.query_constructor.schema import AttributeInfo
+from langchain.retrievers import EnsembleRetriever, SelfQueryRetriever
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForRetrieverRun,
+    CallbackManagerForRetrieverRun,
+)
 from langchain_core.documents import Document
+from langchain_core.language_models import BaseLanguageModel
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.structured_query import (
     Comparator,
@@ -11,89 +22,32 @@ from langchain_core.structured_query import (
     Operation,
     Operator,
     StructuredQuery,
-    Visitor,
 )
-from langchain.retrievers import SelfQueryRetriever, EnsembleRetriever
-from permit import Permit, User, Action, Context
-import asyncio
-from langchain_core.language_models import BaseLanguageModel
 from langchain_core.vectorstores import VectorStore
-from langchain.chains.query_constructor.base import (
-    StructuredQueryOutputParser,
-    get_query_constructor_prompt,
-)
-from langchain.chains.query_constructor.schema import AttributeInfo
+from permit import Context, Permit
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
-
-class _PermittedIdsTranslator(Visitor):
-    """Restricts every structured query to the resource IDs the user may access.
-
-    Wraps the vector store's own translator and adds the restriction in LangChain's
-    filter language, so the store applies it during the search on any supported store.
-    """
-
-    def __init__(self, base: Visitor, retriever: "PermitSelfQueryRetriever") -> None:
-        self.base = base
-        self.retriever = retriever
-        self.allowed_comparators = base.allowed_comparators
-        self.allowed_operators = base.allowed_operators
-
-    def visit_operation(self, operation: Operation) -> Any:
-        return self.base.visit_operation(operation)
-
-    def visit_comparison(self, comparison: Comparison) -> Any:
-        return self.base.visit_comparison(comparison)
-
-    def visit_structured_query(
-        self, structured_query: StructuredQuery
-    ) -> Tuple[str, Dict[str, Any]]:
-        permitted = self._permitted_ids_filter()
-        if structured_query.filter is None:
-            combined = permitted
-        else:
-            combined = Operation(
-                operator=Operator.AND, arguments=[structured_query.filter, permitted]
-            )
-        return self.base.visit_structured_query(
-            StructuredQuery(
-                query=structured_query.query,
-                filter=combined,
-                limit=structured_query.limit,
-            )
-        )
-
-    def _permitted_ids_filter(self) -> FilterDirective:
-        retriever = self.retriever
-        if not retriever._allowed_ids_initialized:
-            raise RuntimeError(
-                "Allowed IDs not initialized. Call initialize_allowed_ids() first."
-            )
-        if not retriever._allowed_ids:
-            raise RuntimeError(
-                f"The user has no permitted '{retriever.resource_type}' resources; "
-                "refusing to run a vector search without the permission filter."
-            )
-        ids = retriever._allowed_ids
-        comparators = self.base.allowed_comparators
-        if comparators is None or Comparator.IN in comparators:
-            return Comparison(
-                comparator=Comparator.IN, attribute=retriever.id_field, value=ids
-            )
-        matches: List[FilterDirective] = [
-            Comparison(comparator=Comparator.EQ, attribute=retriever.id_field, value=i)
-            for i in ids
-        ]
-        if len(matches) == 1:
-            return matches[0]
-        return Operation(operator=Operator.OR, arguments=matches)
+logger = logging.getLogger(__name__)
 
 
 class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
+    """Self-query retriever that only searches the documents the user may access.
+
+    On every query it fetches from Permit the IDs of the ``resource_type`` resources
+    the user may perform ``action`` on, and ANDs a filter matching those IDs on
+    ``id_field`` into the structured query the LLM builds. The vector store applies
+    that filter during the search. A user with no permitted resources gets no
+    documents, and neither the LLM nor the vector store is called.
+    """
+
     api_key: Optional[str] = Field(default=None, description="Permit.io API key")
     pdp_url: Optional[str] = Field(default=None, description="Optional PDP URL")
     id_field: str = Field(
         default="document_id",
-        description="Field name for the document identifier in vector store matching the resource ID in Permit",
+        description=(
+            "Field name for the document identifier in vector store matching the "
+            "resource ID in Permit"
+        ),
     )
     user: Dict[str, Any] = Field(..., description="User to check permissions for")
     resource_type: str = Field(..., description="Type of resource to query")
@@ -115,8 +69,6 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     use_original_query: bool = False
 
     _permit_client: Optional[Permit] = PrivateAttr(default=None)
-    _allowed_ids: List[str] = PrivateAttr(default=None)
-    _allowed_ids_initialized: bool = PrivateAttr(default=False)
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
@@ -128,15 +80,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         if self._permit_client is None and self.api_key:
             self._permit_client = Permit(token=self.api_key, pdp=self.pdp_url)
 
-        self._allowed_ids = None
-        self._allowed_ids_initialized = False
-
         metadata_field_info = [
             AttributeInfo(
                 name=self.id_field,
                 description="The document identifier that must be in the allowed list",
                 type="string",
-                enum=self._allowed_ids,
             ),
             AttributeInfo(
                 name="resource_type", description="The type of resource", type="string"
@@ -151,10 +99,6 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
             output_parser = StructuredQueryOutputParser.from_components()
             self.query_constructor = prompt | self.llm | output_parser
 
-        self.structured_query_translator = _PermittedIdsTranslator(
-            base=self.structured_query_translator, retriever=self
-        )
-
     @classmethod
     async def from_permit_client(
         cls,
@@ -166,17 +110,20 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         vectorstore: VectorStore,
         enable_limit: bool = False,
     ) -> "PermitSelfQueryRetriever":
+        """Creates a retriever that fetches permissions with an existing Permit client.
 
-        incoming_payload = {
-            "permit_client": permit_client,
-            "user": user,
-            "resource_type": resource_type,
-            "action": action,
-            "llm": llm,
-            "vectorstore": vectorstore,
-            "enable_limit": enable_limit,
-        }
+        Args:
+            permit_client: The Permit client to fetch the user's permissions with.
+            user: The Permit user to fetch permissions for, e.g. ``{"key": "user-1"}``.
+            resource_type: The Permit resource type of the documents.
+            action: The action the user must be permitted to perform on a document.
+            llm: The language model that builds the structured query.
+            vectorstore: The vector store to search.
+            enable_limit: Value for the retriever's ``enable_limit`` field.
 
+        Returns:
+            A retriever that uses ``permit_client`` and the default ``id_field``.
+        """
         instance = cls(
             user=user,
             resource_type=resource_type,
@@ -186,28 +133,6 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
             enable_limit=enable_limit,
         )
         instance._permit_client = permit_client
-        instance._allowed_ids = await instance._get_permitted_ids()
-        instance._allowed_ids_initialized = True
-
-        metadata_field_info = [
-            AttributeInfo(
-                name=instance.id_field,
-                description="The document identifier that must be in the allowed list",
-                type="string",
-                enum=instance._allowed_ids,
-            ),
-            AttributeInfo(
-                name="resource_type", description="The type of resource", type="string"
-            ),
-        ]
-
-        prompt = get_query_constructor_prompt(
-            document_contents=f"Document of type {instance.resource_type}",
-            attribute_info=metadata_field_info,
-        )
-        output_parser = StructuredQueryOutputParser.from_components()
-        instance.query_constructor = prompt | instance.llm | output_parser
-
         return instance
 
     async def _get_permitted_ids(self) -> List[str]:
@@ -235,23 +160,81 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
         return allowed_ids
 
-    async def initialize_allowed_ids(self):
-        """Initialize allowed_ids asynchronously if not already done."""
-        if not self._allowed_ids_initialized:
-            self._allowed_ids = await self._get_permitted_ids()
-            self._allowed_ids_initialized = True
+    async def initialize_allowed_ids(self) -> List[str]:
+        """Fetches the IDs of the resources the user may access right now.
+
+        Retrieval fetches these IDs from Permit itself on every query, so calling this
+        first is not required. The result is not cached or reused by later queries.
+
+        Returns:
+            The IDs of the ``resource_type`` resources the user may perform ``action``
+            on.
+
+        Raises:
+            RuntimeError: If the retriever has no Permit client.
+        """
+        return await self._get_permitted_ids()
+
+    def _with_permitted_ids(
+        self, structured_query: StructuredQuery, permitted_ids: List[str]
+    ) -> StructuredQuery:
+        """Returns the query restricted to documents whose ``id_field`` is permitted.
+
+        The restriction is written in LangChain's filter language, so the vector
+        store's own translator turns it into a filter the store applies during the
+        search. A translator that cannot express it raises instead of searching.
+        """
+        if not permitted_ids:
+            raise RuntimeError(
+                f"The user has no permitted '{self.resource_type}' resources; "
+                "refusing to run a vector search without the permission filter."
+            )
+        permitted = self._permitted_ids_filter(permitted_ids)
+        if structured_query.filter is None:
+            restricted = permitted
+        else:
+            restricted = Operation(
+                operator=Operator.AND, arguments=[structured_query.filter, permitted]
+            )
+        return StructuredQuery(
+            query=structured_query.query,
+            filter=restricted,
+            limit=structured_query.limit,
+        )
+
+    def _permitted_ids_filter(self, permitted_ids: List[str]) -> FilterDirective:
+        comparators = self.structured_query_translator.allowed_comparators
+        if comparators is None or Comparator.IN in comparators:
+            return Comparison(
+                comparator=Comparator.IN, attribute=self.id_field, value=permitted_ids
+            )
+        matches: List[FilterDirective] = [
+            Comparison(comparator=Comparator.EQ, attribute=self.id_field, value=i)
+            for i in permitted_ids
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        return Operation(operator=Operator.OR, arguments=matches)
 
     async def _aget_relevant_documents(
-        self, query: str, *, run_manager: CallbackManagerForRetrieverRun, **kwargs: Any
+        self, query: str, *, run_manager: AsyncCallbackManagerForRetrieverRun
     ) -> List[Document]:
-
-        await self.initialize_allowed_ids()
-        if not self._allowed_ids:
+        # Kept local to this call, never on self: concurrent queries on one
+        # retriever must each search with the grant they fetched.
+        permitted_ids = await self._get_permitted_ids()
+        if not permitted_ids:
             return []
 
-        return await super()._aget_relevant_documents(
-            query, run_manager=run_manager, **kwargs
+        assert self.query_constructor is not None, "set in __init__"
+        structured_query = await self.query_constructor.ainvoke(
+            {"query": query}, config={"callbacks": run_manager.get_child()}
         )
+        if self.verbose:
+            logger.info("Generated Query: %s", structured_query)
+        new_query, search_kwargs = self._prepare_query(
+            query, self._with_permitted_ids(structured_query, permitted_ids)
+        )
+        return await self._aget_docs_with_query(new_query, search_kwargs)
 
     async def invoke(self, query: str, **kwargs: Any) -> List[Document]:
         return await self._aget_relevant_documents(

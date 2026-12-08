@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict, List, Optional, cast
 
 import pytest
@@ -22,15 +23,33 @@ ACTION = "read"
 
 class FakePermit:
     def __init__(self, permitted_ids: List[str]) -> None:
-        self.permissions = {
-            f"{RESOURCE_TYPE}:{doc_id}": {"permissions": [f"{RESOURCE_TYPE}:{ACTION}"]}
-            for doc_id in permitted_ids
-        }
+        self.permitted_ids = permitted_ids
 
     async def get_user_permissions(
         self, user: Dict[str, Any], resource_types: List[str]
     ) -> Dict[str, Any]:
-        return self.permissions
+        return {
+            f"{RESOURCE_TYPE}:{doc_id}": {"permissions": [f"{RESOURCE_TYPE}:{ACTION}"]}
+            for doc_id in self.permitted_ids
+        }
+
+
+class FakePermitHoldingFirstAnswer(FakePermit):
+    """Reads the grant when asked, but holds its first answer until released."""
+
+    def __init__(self, permitted_ids: List[str]) -> None:
+        super().__init__(permitted_ids)
+        self.first_grant_read = asyncio.Event()
+        self.release_first_answer = asyncio.Event()
+
+    async def get_user_permissions(
+        self, user: Dict[str, Any], resource_types: List[str]
+    ) -> Dict[str, Any]:
+        permissions = await super().get_user_permissions(user, resource_types)
+        if not self.first_grant_read.is_set():
+            self.first_grant_read.set()
+            await self.release_first_answer.wait()
+        return permissions
 
 
 @pytest.fixture
@@ -161,33 +180,90 @@ async def test_user_without_permissions_gets_nothing_and_no_search_runs(
 ):
     calls: List[str] = []
     retriever = make_retriever(
-        chroma, [], query_constructor=query_constructor(calls=calls)
+        chroma, ["d1"], query_constructor=query_constructor(calls=calls)
     )
+    permit = cast(FakePermit, retriever._permit_client)
 
-    docs = await retriever.ainvoke("cats")
+    await retriever.ainvoke("cats")
+    permit.permitted_ids = []
+    docs = await retriever.ainvoke("dogs")
 
     assert docs == []
-    assert searches == []
-    assert calls == []
+    assert len(searches) == 1
+    assert calls == ["cats"]
 
 
 @pytest.mark.asyncio
-async def test_translator_refuses_a_query_without_permitted_ids(chroma):
+async def test_revoked_permission_is_dropped_from_the_next_search(chroma, searches):
+    retriever = make_retriever(chroma, ["d1", "d2"])
+    permit = cast(FakePermit, retriever._permit_client)
+
+    await retriever.ainvoke("cats")
+    permit.permitted_ids = ["d1"]
+    await retriever.ainvoke("cats")
+
+    assert searches[1:] == [{"filter": {"document_id": {"$eq": "d1"}}}]
+
+
+@pytest.mark.asyncio
+async def test_initialize_allowed_ids_returns_the_grant_without_pinning_it(
+    chroma, searches
+):
+    retriever = make_retriever(chroma, ["d1", "d2"])
+    permit = cast(FakePermit, retriever._permit_client)
+
+    assert await retriever.initialize_allowed_ids() == ["d1", "d2"]
+    permit.permitted_ids = ["d1"]
+    await retriever.ainvoke("cats")
+
+    assert searches == [{"filter": {"document_id": {"$eq": "d1"}}}]
+
+
+@pytest.mark.asyncio
+async def test_query_after_a_revocation_never_searches_with_an_older_grant(
+    chroma, searches
+):
+    permit = FakePermitHoldingFirstAnswer(["d1", "d2"])
+    first_query_has_its_grant = asyncio.Event()
+
+    async def construct(inputs: Dict[str, str]) -> StructuredQuery:
+        if inputs["query"] == "first":
+            first_query_has_its_grant.set()
+        else:
+            # Let the first query's older answer arrive before this query searches.
+            permit.release_first_answer.set()
+            await first_query_has_its_grant.wait()
+        return StructuredQuery(query=inputs["query"], filter=None, limit=None)
+
+    retriever = make_retriever(
+        chroma, None, query_constructor=RunnableLambda(construct)
+    )
+    retriever._permit_client = cast(Permit, permit)
+
+    async def first_in_flight_while_d2_is_revoked() -> None:
+        first = asyncio.create_task(retriever.ainvoke("first"))
+        await permit.first_grant_read.wait()
+        permit.permitted_ids = ["d1"]
+        await retriever.ainvoke("second")
+        await first
+
+    await asyncio.wait_for(first_in_flight_while_d2_is_revoked(), timeout=5)
+
+    only_d1 = {"filter": {"document_id": {"$eq": "d1"}}}
+    d1_or_d2 = {
+        "filter": {
+            "$or": [{"document_id": {"$eq": "d1"}}, {"document_id": {"$eq": "d2"}}]
+        }
+    }
+    assert sorted(searches, key=str) == sorted([only_d1, d1_or_d2], key=str)
+
+
+def test_permission_filter_refuses_an_empty_grant(chroma):
     retriever = make_retriever(chroma, [])
-    await retriever.initialize_allowed_ids()
 
     with pytest.raises(RuntimeError, match="no permitted 'document' resources"):
-        retriever.structured_query_translator.visit_structured_query(
-            StructuredQuery(query="cats", filter=None, limit=None)
-        )
-
-
-def test_translator_refuses_a_query_before_ids_are_loaded(chroma):
-    retriever = make_retriever(chroma, ["d1"])
-
-    with pytest.raises(RuntimeError, match="Allowed IDs not initialized"):
-        retriever.structured_query_translator.visit_structured_query(
-            StructuredQuery(query="cats", filter=None, limit=None)
+        retriever._with_permitted_ids(
+            StructuredQuery(query="cats", filter=None, limit=None), []
         )
 
 
