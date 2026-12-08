@@ -11,6 +11,9 @@ updates:
       github-actions:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "pip"
     directory: "/"
@@ -22,3 +25,6 @@ updates:
       python:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
