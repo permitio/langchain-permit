@@ -264,6 +264,15 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
 
 
 @pytest.mark.asyncio
+async def test_null_id_is_not_permitted_by_a_key_named_none(chroma, results):
+    results.append(doc(None))
+    retriever = make_retriever(chroma, ["None"])
+
+    with pytest.raises(RuntimeError, match="missing or not permitted"):
+        await retriever.ainvoke("cats")
+
+
+@pytest.mark.asyncio
 async def test_error_for_documents_outside_the_grant_is_the_same_for_any_results(
     chroma, results
 ):
