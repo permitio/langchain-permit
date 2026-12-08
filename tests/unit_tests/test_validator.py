@@ -215,9 +215,11 @@ def test_wrong_or_missing_issuer_is_rejected(iss: Optional[str]) -> None:
         validator.validate(_token(_claims(iss=iss)))
 
 
-def _response(body: Any, url: str = JWKS_URL) -> requests.Response:
+def _response(
+    body: Any, url: str = JWKS_URL, status_code: int = 200
+) -> requests.Response:
     response = requests.Response()
-    response.status_code = 200
+    response.status_code = status_code
     response.url = url
     response._content = json.dumps(body).encode()
     return response
@@ -226,12 +228,14 @@ def _response(body: Any, url: str = JWKS_URL) -> requests.Response:
 class FakeJWKSEndpoint:
     """Stands in for requests.get: serves ``jwks`` and records every call.
 
-    Each call takes ``delay`` seconds, then raises ``error`` if it is set.
+    Each call takes ``delay`` seconds, then raises ``error`` if it is set, or
+    answers with ``status_code``.
     """
 
     def __init__(self, jwks: Any = JWKS, final_url: str = JWKS_URL) -> None:
         self.jwks = jwks
         self.final_url = final_url
+        self.status_code = 200
         self.delay = 0.0
         self.error: Optional[Exception] = None
         self.calls: List[Dict[str, Any]] = []
@@ -241,7 +245,7 @@ class FakeJWKSEndpoint:
         time.sleep(self.delay)
         if self.error is not None:
             raise self.error
-        return _response(self.jwks, self.final_url)
+        return _response(self.jwks, self.final_url, self.status_code)
 
 
 @pytest.fixture
@@ -778,6 +782,16 @@ def test_jwks_fetch_error_does_not_reveal_the_url(
     with pytest.raises(ValueError, match="JWKS") as error:
         JWTValidator(jwks_url=url).validate(_token())
     assert "s3cr3t" not in str(error.value)
+
+
+@pytest.mark.parametrize("status_code", [404, 503])
+def test_jwks_error_response_is_refused_even_with_a_jwks_body(
+    endpoint: FakeJWKSEndpoint, status_code: int
+) -> None:
+    endpoint.status_code = status_code
+
+    with pytest.raises(ValueError, match="Failed to fetch the JWKS: HTTPError"):
+        JWTValidator(jwks_url=JWKS_URL).validate(_token())
 
 
 @pytest.mark.parametrize("body", [["not", "a", "jwks"], {"keys": "not-a-list"}])
