@@ -304,6 +304,10 @@ For each query, the retriever calls Permit's `get_user_permissions` for `user` a
 - An empty or `null` response means no access.
 - An entry whose instance key is empty or contains `:` grants nothing.
 
+The permission filter and the check after the search compare only `id_field`, never a document's resource type. Every `id_field` value in the collection must therefore be an instance key of `resource_type`. If the user may `view` `my_resource:q3` and the collection also holds a document of another resource type whose `id_field` is `q3`, that document is returned too. Split a collection that mixes resource types whose keys can overlap, or use keys that are unique across those types.
+
+The default query constructor offers the chat model a `resource_type` attribute. A filter on it can only narrow the search, and matches nothing if your documents have no `resource_type` metadata. The retriever itself does not filter on `resource_type`.
+
 #### Construction errors
 
 Building the retriever raises `ValueError` (a pydantic `ValidationError`) in these cases.

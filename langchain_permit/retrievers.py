@@ -150,6 +150,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ``RuntimeError`` and returns nothing. A user with no permitted resources gets no
     documents, and neither the LLM nor the vector store is called.
 
+    The filter and the check compare only ``id_field``, never a document's resource
+    type, so every ``id_field`` value in the collection must be an instance key of
+    ``resource_type``. A collection that mixes resource types whose keys can overlap
+    must be split, or must use keys that are unique across those types.
+
     Construction raises ``ValueError`` for the builtin translators whose filter
     reaches the store as an unescaped or ungrouped string, or that merge conditions
     by field name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent
@@ -164,7 +169,8 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     The default query constructor offers the LLM the ``id_field`` and
     ``resource_type`` attributes and the comparators and operators the translator
     supports. A filter that uses anything else raises ``OutputParserException``
-    without searching.
+    without searching. A filter on ``resource_type`` can only narrow the search;
+    the retriever itself never filters on it.
 
     Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
     chains. Sync calls such as ``invoke``, ``batch`` and ``stream`` raise
