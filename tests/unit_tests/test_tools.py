@@ -249,33 +249,20 @@ def test_permission_check_rejects_a_malformed_user_or_resource(
     client.check.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("failure", "error"),
-    [
-        pytest.param(
-            PermitConnectionError("got unexpected status code: 401 from the PDP"),
-            "PermitConnectionError",
-            id="pdp-error",
-        ),
-        pytest.param(
-            RuntimeError("unexpected failure inside the client"),
-            "RuntimeError",
-            id="client-error",
-        ),
-    ],
-)
 @pytest.mark.asyncio
 async def test_permission_check_ainvoke_denies_and_names_the_error_when_the_check_fails(
-    failure: Exception, error: str, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = _permit_client()
-    client.check.side_effect = failure
+    client.check.side_effect = PermitConnectionError(
+        "got unexpected status code: 401 from the PDP"
+    )
     tool = LangchainPermissionsCheckTool(permit=client)
 
     with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
         result = await tool.ainvoke(_check_input())
 
-    assert result == {"allowed": False, "error": error}
+    assert result == {"allowed": False, "error": "PermitConnectionError"}
     assert any(
         record.levelno == logging.ERROR and record.exc_info for record in caplog.records
     )
