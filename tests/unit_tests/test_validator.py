@@ -9,7 +9,9 @@ import pickle
 import re
 import threading
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Union
 
 import jwt
@@ -20,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from jwt.algorithms import RSAAlgorithm
 from requests.adapters import HTTPAdapter
+from requests.utils import select_proxy
 
 from langchain_permit import validator as validator_module
 from langchain_permit.validator import JWTValidator
@@ -30,11 +33,18 @@ PROXY = "http://proxy.example:3128"
 
 
 @pytest.fixture(autouse=True)
-def no_proxy_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keeps proxy variables from the developer's shell out of every test."""
+def no_proxy_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keeps the developer's proxy settings out of every test.
+
+    Clears the proxy variables, and stops requests from falling back to the
+    system proxy settings on macOS and Windows when none is set.
+    """
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr(
+        requests.utils, "getproxies", urllib.request.getproxies_environment
+    )
 
 
 def _new_key() -> RSAPrivateKey:
@@ -305,20 +315,24 @@ def test_plain_http_jwks_url_is_allowed_for_loopback(
 
 
 class FakeNetwork:
-    """Stands in for the network under requests, which still follows redirects itself.
+    """Stands in for the network under requests.
 
     Each route maps a URL to the URL it redirects to, or to the JWKS it serves.
+    ``requested`` lists every URL sent, and ``proxies`` the proxy each one went
+    through, or None.
     """
 
     def __init__(self, routes: Dict[str, Union[str, Dict[str, Any]]]) -> None:
         self.routes = routes
         self.requested: List[str] = []
+        self.proxies: List[Optional[str]] = []
 
     def send(
         self, request: requests.PreparedRequest, **kwargs: Any
     ) -> requests.Response:
         url = str(request.url)
         self.requested.append(url)
+        self.proxies.append(select_proxy(url, kwargs.get("proxies")))
         target = self.routes[url]
         response = requests.Response()
         response.request = request
@@ -357,10 +371,11 @@ ATTACKER_JWKS = {"keys": [_jwk(OTHER_KEY)]}
         ),
     ],
 )
-def test_jwks_redirect_through_plain_http_is_refused(
+def test_jwks_redirect_through_plain_http_is_refused_before_it_is_followed(
     monkeypatch: pytest.MonkeyPatch, routes: Dict[str, Union[str, Dict[str, Any]]]
 ) -> None:
-    monkeypatch.setattr(HTTPAdapter, "send", FakeNetwork(routes).send)
+    network = FakeNetwork(routes)
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
     forged = _token(key=OTHER_KEY)
     refused = (
         "jwks_url redirected to a URL that is neither https nor plain http to "
@@ -369,6 +384,95 @@ def test_jwks_redirect_through_plain_http_is_refused(
 
     with pytest.raises(ValueError, match=refused):
         JWTValidator(jwks_url=JWKS_URL).validate(forged)
+    assert network.requested == [JWKS_URL]
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize("refused_host", ["0.0.0.0", "127.1"])
+def test_refused_jwks_redirect_target_receives_no_request(refused_host: str) -> None:
+    hits: List[str] = []
+
+    class IdP(BaseHTTPRequestHandler):
+        redirect_to = ""
+
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            body = json.dumps(ATTACKER_JWKS).encode()
+            if self.path == "/start":
+                body = b""
+                self.send_response(302)
+                self.send_header("Location", self.redirect_to)
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), IdP)
+    IdP.redirect_to = f"http://{refused_host}:{server.server_port}/jwks.json"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    start = f"http://127.0.0.1:{server.server_port}/start"
+
+    try:
+        with pytest.raises(ValueError, match="jwks_url redirected to a URL that is"):
+            JWTValidator(jwks_url=start).validate(_token(key=OTHER_KEY))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert hits == ["/start"]
+
+
+def test_jwks_url_changed_after_construction_is_checked_before_the_fetch(
+    endpoint: FakeJWKSEndpoint,
+) -> None:
+    validator = JWTValidator(jwks_url=JWKS_URL)
+    validator.jwks_url = "http://idp.example/jwks.json"
+
+    with pytest.raises(ValueError, match="jwks_url must be a valid https URL"):
+        validator.validate(_token())
+    assert endpoint.calls == []
+
+
+def test_relative_jwks_redirect_is_resolved_against_the_current_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    moved = "https://idp.example/keys/v2/jwks.json"
+    network = FakeNetwork({JWKS_URL: "/keys/v2/jwks.json", moved: JWKS})
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
+    assert network.requested == [JWKS_URL, moved]
+
+
+def _redirect_chain(redirects: int) -> Dict[str, Union[str, Dict[str, Any]]]:
+    urls = [JWKS_URL] + [f"https://idp.example/hop/{n}" for n in range(redirects)]
+    routes: Dict[str, Union[str, Dict[str, Any]]] = dict(zip(urls, urls[1:]))
+    routes[urls[-1]] = JWKS
+    return routes
+
+
+def test_jwks_url_may_redirect_up_to_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    network = FakeNetwork(_redirect_chain(validator_module.JWKS_MAX_REDIRECTS))
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    claims = _claims()
+
+    assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
+    assert len(network.requested) == validator_module.JWKS_MAX_REDIRECTS + 1
+
+
+def test_jwks_url_redirecting_past_the_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    network = FakeNetwork(_redirect_chain(validator_module.JWKS_MAX_REDIRECTS + 1))
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+
+    with pytest.raises(ValueError, match="jwks_url redirected more than 5 times"):
+        JWTValidator(jwks_url=JWKS_URL).validate(_token())
+    assert len(network.requested) == validator_module.JWKS_MAX_REDIRECTS + 1
 
 
 def test_jwks_redirect_between_https_urls_is_followed(
@@ -418,42 +522,44 @@ def test_plain_http_jwks_url_is_fetched_when_no_proxy_names_its_host(
     assert JWTValidator(jwks_url=url).validate(_token(claims)) == claims
 
 
-@pytest.mark.parametrize(
-    ("start", "routes", "no_proxy"),
-    [
-        pytest.param(
-            JWKS_URL,
-            {
-                JWKS_URL: "http://localhost:3458/jwks.json",
-                "http://localhost:3458/jwks.json": ATTACKER_JWKS,
-            },
-            "localhost",
-            id="proxy-kept-from-the-https-hop",
-        ),
-        pytest.param(
-            "http://localhost:3458/start",
-            {
-                "http://localhost:3458/start": "http://127.0.0.1:3458/jwks.json",
-                "http://127.0.0.1:3458/jwks.json": ATTACKER_JWKS,
-            },
-            "localhost",
-            id="hop-host-not-in-no-proxy",
-        ),
-    ],
-)
-def test_jwks_redirect_to_plain_http_through_a_proxy_is_refused(
+def test_jwks_redirect_to_plain_http_through_a_proxy_is_refused_unsent(
     monkeypatch: pytest.MonkeyPatch,
-    start: str,
-    routes: Dict[str, Union[str, Dict[str, Any]]],
-    no_proxy: str,
 ) -> None:
-    monkeypatch.setattr(HTTPAdapter, "send", FakeNetwork(routes).send)
+    start = "http://localhost:3458/start"
+    network = FakeNetwork(
+        {
+            start: "http://127.0.0.1:3458/jwks.json",
+            "http://127.0.0.1:3458/jwks.json": ATTACKER_JWKS,
+        }
+    )
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
+    monkeypatch.setenv("HTTP_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    refused = (
+        "jwks_url redirected to plain http on 127.0.0.1, and requests would send "
+        "that request through the proxy from HTTP_PROXY or ALL_PROXY, which could "
+        "replace the keys: add 127.0.0.1 to NO_PROXY"
+    )
+
+    with pytest.raises(ValueError, match=re.escape(refused)):
+        JWTValidator(jwks_url=start).validate(_token(key=OTHER_KEY))
+    assert network.requested == [start]
+
+
+def test_plain_http_redirect_hop_that_no_proxy_names_goes_direct(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local = "http://localhost:3458/jwks.json"
+    network = FakeNetwork({JWKS_URL: local, local: JWKS})
+    monkeypatch.setattr(HTTPAdapter, "send", network.send)
     monkeypatch.setenv("HTTP_PROXY", PROXY)
     monkeypatch.setenv("HTTPS_PROXY", PROXY)
-    monkeypatch.setenv("NO_PROXY", no_proxy)
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    claims = _claims()
 
-    with pytest.raises(ValueError, match="jwks_url redirected to plain http on"):
-        JWTValidator(jwks_url=start).validate(_token(key=OTHER_KEY))
+    assert JWTValidator(jwks_url=JWKS_URL).validate(_token(claims)) == claims
+    assert network.requested == [JWKS_URL, local]
+    assert network.proxies == [PROXY, None]
 
 
 @pytest.mark.parametrize("variable", ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"])

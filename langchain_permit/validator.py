@@ -5,7 +5,7 @@ import math
 import threading
 from time import monotonic
 from typing import Any, Dict, Optional, Sequence, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import jwt
 import requests
@@ -17,6 +17,12 @@ RSA_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"
 JWKS_TIMEOUT_SECONDS = 10
 JWKS_CACHE_SECONDS = 300
 JWKS_MIN_REFETCH_INTERVAL_SECONDS = 30
+JWKS_MAX_REDIRECTS = 5
+
+_INSECURE_JWKS_URL = (
+    "jwks_url must be a valid https URL; plain http is allowed only for "
+    "localhost and loopback addresses"
+)
 
 
 def _is_secure_url(url: str) -> bool:
@@ -27,7 +33,7 @@ def _is_secure_url(url: str) -> bool:
     Args:
         url: A URL in the form requests sends it, such as ``response.url``.
             Without a proxy, requests connects to the host that urllib.parse finds
-            in that form. _is_proxied_plain_http covers the proxy case.
+            in that form. _refuse_unsafe_hop also checks for a proxy.
     """
     parts = urlsplit(url)
     if parts.scheme == "https":
@@ -56,18 +62,37 @@ def _is_secure_jwks_url(url: str) -> bool:
     return prepared is not None and _is_secure_url(prepared)
 
 
-def _is_proxied_plain_http(url: str, proxies: Dict[str, str]) -> bool:
-    """Whether requests sends url as plain http through one of proxies.
+def _refuse_unsafe_hop(url: str, *, redirected: bool) -> None:
+    """Raises ValueError unless the JWKS may be requested from url.
 
-    A proxy then resolves the host itself, so even ``localhost`` can be any machine,
-    and it can read and change the response.
+    That is https, or plain http to a loopback host that requests reaches without a
+    proxy. A proxy resolves the host itself, so even ``localhost`` can be any
+    machine, and it can read and change the response.
 
     Args:
-        url: A URL in the form requests sends it.
-        proxies: The proxies requests uses for url, by scheme, as
-            ``requests.utils.get_environ_proxies`` returns them.
+        url: The URL as requests will send it.
+        redirected: Whether url is a redirect target rather than jwks_url itself.
     """
-    return urlsplit(url).scheme == "http" and select_proxy(url, proxies) is not None
+    if not _is_secure_url(url):
+        if redirected:
+            raise ValueError(
+                "jwks_url redirected to a URL that is neither https nor plain http "
+                "to localhost or a loopback address"
+            )
+        raise ValueError(_INSECURE_JWKS_URL)
+    if urlsplit(url).scheme == "http" and select_proxy(url, get_environ_proxies(url)):
+        host = urlsplit(url).hostname
+        if redirected:
+            raise ValueError(
+                f"jwks_url redirected to plain http on {host}, and requests would "
+                "send that request through the proxy from HTTP_PROXY or ALL_PROXY, "
+                f"which could replace the keys: add {host} to NO_PROXY"
+            )
+        raise ValueError(
+            "jwks_url is plain http, and requests would send it through the proxy "
+            "from HTTP_PROXY or ALL_PROXY, which could replace the keys: "
+            f"add {host} to NO_PROXY"
+        )
 
 
 class JWTValidator:
@@ -89,8 +114,10 @@ class JWTValidator:
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
             when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1,
             and only without a proxy: with HTTP_PROXY or ALL_PROXY set, NO_PROXY
-            must name the host. The same rules apply to every redirect. Takes
-            precedence over ``jwks_json``.
+            must name the host. The same rules apply to every redirect target,
+            which is checked before it is requested, and at most
+            ``JWKS_MAX_REDIRECTS`` redirects are followed. Takes precedence over
+            ``jwks_json``.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when ``validate`` is called without one.
         audience: When set, the token's ``aud`` claim must contain this value.
@@ -111,10 +138,7 @@ class JWTValidator:
         issuer: Optional[str] = None,
     ):
         if jwks_url and not _is_secure_jwks_url(jwks_url):
-            raise ValueError(
-                "jwks_url must be a valid https URL; plain http is allowed only for "
-                "localhost and loopback addresses"
-            )
+            raise ValueError(_INSECURE_JWKS_URL)
         self.jwks_url = jwks_url
         self.jwks_json = jwks_json
         self.token = token
@@ -137,36 +161,26 @@ class JWTValidator:
         self._fetch_lock = threading.Lock()
 
     def _download_jwks(self, url: str) -> Any:
+        """GETs the JWKS from url, following up to JWKS_MAX_REDIRECTS redirects.
+
+        Redirects are followed here rather than by requests, which would send each
+        request before its URL could be checked: every URL is checked first, so
+        nothing is sent to a URL that is refused.
+        """
         try:
-            prepared_url = str(requests.Request("GET", url).prepare().url)
-            proxies = get_environ_proxies(prepared_url)
-            if _is_proxied_plain_http(prepared_url, proxies):
-                host = urlsplit(prepared_url).hostname
-                raise ValueError(
-                    "jwks_url is plain http, and requests would send it through the "
-                    "proxy from HTTP_PROXY or ALL_PROXY, which could replace the keys: "
-                    f"add {host} to NO_PROXY"
+            for redirects in range(JWKS_MAX_REDIRECTS + 1):
+                sent_url = str(requests.Request("GET", url).prepare().url)
+                _refuse_unsafe_hop(sent_url, redirected=redirects > 0)
+                response = requests.get(
+                    url, timeout=JWKS_TIMEOUT_SECONDS, allow_redirects=False
                 )
-            response = requests.get(url, timeout=JWKS_TIMEOUT_SECONDS)
-            for hop in (*response.history, response):
-                if not _is_secure_url(hop.url):
-                    raise ValueError(
-                        "jwks_url redirected to a URL that is neither https nor plain "
-                        "http to localhost or a loopback address"
-                    )
-                # On each redirect, requests keeps the proxies it chose for the earlier
-                # hops, even for a host that NO_PROXY names.
-                proxies = {**get_environ_proxies(hop.url), **proxies}
-                if _is_proxied_plain_http(hop.url, proxies):
-                    host = urlsplit(hop.url).hostname
-                    raise ValueError(
-                        f"jwks_url redirected to plain http on {host}, and requests "
-                        "sent that request through the proxy from HTTP_PROXY or "
-                        "ALL_PROXY, which could replace the keys: point jwks_url "
-                        "straight at the JWKS and add its host to NO_PROXY"
-                    )
-            response.raise_for_status()
-            return response.json()
+                if not response.is_redirect:
+                    response.raise_for_status()
+                    return response.json()
+                url = urljoin(sent_url, response.headers["Location"])
+            raise ValueError(
+                f"jwks_url redirected more than {JWKS_MAX_REDIRECTS} times"
+            )
         except requests.RequestException as e:
             raise ValueError(f"Failed to fetch the JWKS: {type(e).__name__}") from e
 

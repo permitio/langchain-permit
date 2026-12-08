@@ -46,7 +46,8 @@ class LangchainJWTValidationTool(BaseTool):
         jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
             when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1,
             and only without a proxy: with HTTP_PROXY or ALL_PROXY set, NO_PROXY
-            must name the host. The same rules apply to every redirect.
+            must name the host. The same rules apply to every redirect target,
+            which is checked before it is requested.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when the tool is called without one, so the
             model never has to handle it.
