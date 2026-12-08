@@ -587,3 +587,35 @@ async def test_enable_limit_decides_whether_the_llm_is_offered_a_limit(
 
     assert ('"limit"' in recorder.prompts[0]) is enable_limit
     assert searches == ONLY_D1
+
+
+class TranslatorWithoutLimits(PineconeTranslator):
+    allowed_comparators = None
+    allowed_operators = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("translator", "comparators", "operators"),
+    [
+        (None, "eq | ne | gt | gte | lt | lte", "and | or"),
+        (TranslatorWithoutLimits(), " | ".join(Comparator), " | ".join(Operator)),
+    ],
+    ids=["chroma", "custom_without_limits"],
+)
+async def test_default_prompt_offers_only_what_the_translator_accepts(
+    chroma, translator, comparators, operators
+):
+    overrides: Dict[str, Any] = {
+        "query_constructor": None,
+        "llm": FakeListLLM(responses=[NO_FILTER_ANSWER]),
+    }
+    if translator is not None:
+        overrides["structured_query_translator"] = translator
+    recorder = PromptRecorder()
+    retriever = make_retriever(chroma, ["d1"], **overrides)
+
+    await retriever.ainvoke("cats", config={"callbacks": [recorder]})
+
+    assert f"`comp` ({comparators})" in recorder.prompts[0]
+    assert f"`op` ({operators})" in recorder.prompts[0]

@@ -215,9 +215,15 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         ]
 
         if not self.query_constructor:
+            comparators = self.structured_query_translator.allowed_comparators
+            operators = self.structured_query_translator.allowed_operators
             prompt = get_query_constructor_prompt(
                 document_contents=f"Document of type {self.resource_type}",
                 attribute_info=metadata_field_info,
+                allowed_comparators=(
+                    tuple(Comparator) if comparators is None else comparators
+                ),
+                allowed_operators=tuple(Operator) if operators is None else operators,
                 enable_limit=self.enable_limit,
             )
             output_parser = StructuredQueryOutputParser.from_components()
