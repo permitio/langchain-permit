@@ -264,19 +264,23 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         permissions = await self._permit_client.get_user_permissions(
             user=self.user, resource_types=[self.resource_type]
         )
+        if permissions is None:
+            return []
 
+        required = f"{self.resource_type}:{self.action}"
         allowed_ids = []
-        # Loop through each permission key in the format "resource_type:resource_id"
-        for resource_key in permissions.keys():
-            if ":" in resource_key:
-                resource_type, resource_id = resource_key.split(":", 1)
-                if resource_type == self.resource_type:
-                    # Check if read permission exists
-                    if f"{self.resource_type}:{self.action}" in permissions[
-                        resource_key
-                    ].get("permissions", []):
-                        allowed_ids.append(resource_id)
-
+        # Keys are "<resource type>:<instance key>". Permit instance keys never
+        # contain ":", so a key with an empty or ":"-containing instance part is
+        # not a resource instance of this type.
+        for resource_key, entry in permissions.items():
+            resource_type, _, resource_id = resource_key.partition(":")
+            if (
+                resource_type == self.resource_type
+                and resource_id
+                and ":" not in resource_id
+                and required in entry.get("permissions", [])
+            ):
+                allowed_ids.append(resource_id)
         return allowed_ids
 
     async def initialize_allowed_ids(self) -> List[str]:

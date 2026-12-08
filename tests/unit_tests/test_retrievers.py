@@ -63,6 +63,16 @@ class FakePermit:
         }
 
 
+class FakePermitResponse:
+    def __init__(self, response: Optional[Dict[str, Any]]) -> None:
+        self.response = response
+
+    async def get_user_permissions(
+        self, user: Dict[str, Any], resource_types: List[str]
+    ) -> Optional[Dict[str, Any]]:
+        return self.response
+
+
 class FakePermitHoldingFirstAnswer(FakePermit):
     """Reads the grant when asked, but holds its first answer until released."""
 
@@ -347,6 +357,51 @@ def test_sync_entry_points_raise_instead_of_searching(chroma, searches, call):
     with pytest.raises(NotImplementedError, match="ainvoke"):
         call(retriever)
     assert searches == []
+
+
+READ = {"permissions": [f"{RESOURCE_TYPE}:{ACTION}"]}
+D1_IS_READABLE = {f"{RESOURCE_TYPE}:d1": READ}
+ONLY_D1 = [{"filter": {"document_id": {"$eq": "d1"}}}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "expected_searches"),
+    [
+        ({**D1_IS_READABLE, "__tenant:default": READ}, ONLY_D1),
+        ({**D1_IS_READABLE, "folder:f1": READ}, ONLY_D1),
+        (
+            {**D1_IS_READABLE, "document:d2": {"permissions": ["document:write"]}},
+            ONLY_D1,
+        ),
+        ({**D1_IS_READABLE, "document:a:b": READ}, ONLY_D1),
+        ({**D1_IS_READABLE, "document": READ}, ONLY_D1),
+        ({**D1_IS_READABLE, "document:": READ}, ONLY_D1),
+        ({**D1_IS_READABLE, "document:d4": {"permissions": []}}, ONLY_D1),
+        ({**D1_IS_READABLE, "document:d5": {}}, ONLY_D1),
+        (None, []),
+    ],
+    ids=[
+        "tenant",
+        "other_resource_type",
+        "other_action",
+        "colon_in_id",
+        "no_colon",
+        "empty_id",
+        "empty_permissions",
+        "missing_permissions",
+        "null_response",
+    ],
+)
+async def test_only_the_action_on_resources_of_the_type_is_permitted(
+    chroma, searches, response, expected_searches
+):
+    retriever = make_retriever(chroma, None)
+    retriever._permit_client = cast(Permit, FakePermitResponse(response))
+
+    await retriever.ainvoke("cats")
+
+    assert searches == expected_searches
 
 
 @pytest.mark.asyncio
