@@ -283,3 +283,18 @@ def test_permission_check_tool_repr_does_not_show_the_api_key() -> None:
     tool = LangchainPermissionsCheckTool(permit=client)
 
     assert api_key not in repr(tool)
+
+
+def test_permission_check_failure_log_has_no_unrelated_cause(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _permit_client()
+    client.check.side_effect = RuntimeError("PDP failure")
+    tool = LangchainPermissionsCheckTool(permit=client)
+
+    with caplog.at_level(logging.WARNING, logger="langchain_permit.tools"):
+        tool.invoke(_check_input())
+
+    logged = [record.exc_info[1] for record in caplog.records if record.exc_info]
+    assert [str(error) for error in logged] == ["PDP failure"]
+    assert all(error is not None and error.__context__ is None for error in logged)
