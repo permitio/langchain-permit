@@ -19,6 +19,8 @@ JWKS_MIN_REFETCH_INTERVAL_SECONDS = 30
 def _is_secure_url(url: str) -> bool:
     """Whether keys may be fetched from url: https, or plain http to a loopback host.
 
+    A loopback host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1.
+
     Args:
         url: A URL in the form requests sends it, such as ``response.url``.
             requests connects to the host that urllib.parse finds in that form.
@@ -61,8 +63,10 @@ class JWTValidator:
     then such a token is rejected without a fetch.
 
     Args:
-        jwks_url: URL to fetch the JWKS from, over https (plain http only to
-            localhost). Takes precedence over ``jwks_json``.
+        jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
+            when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1.
+            The same rule applies to every redirect. Takes precedence over
+            ``jwks_json``.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when ``validate`` is called without one.
         audience: When set, the token's ``aud`` claim must contain this value.
@@ -70,7 +74,7 @@ class JWTValidator:
 
     Raises:
         ValueError: If ``jwks_url``, as requests reads it, is not a valid URL or is
-            neither https nor http to a loopback host.
+            neither https nor plain http to ``localhost``, 127.0.0.0/8 or ::1.
     """
 
     def __init__(

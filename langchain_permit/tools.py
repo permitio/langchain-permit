@@ -41,13 +41,19 @@ class LangchainJWTValidationTool(BaseTool):
     JWKS is blocking network I/O.
 
     Args:
-        jwks_url: URL to fetch the JWKS from.
+        jwks_url: URL to fetch the JWKS from, over https. Plain http is allowed only
+            when the host is ``localhost`` or an IP address in 127.0.0.0/8 or ::1.
+            The same rule applies to every redirect.
         jwks_json: The JWKS as a dict with a ``keys`` list.
         token: A token to validate when the tool is called without one, so the
             model never has to handle it.
         audience: When set, the token's ``aud`` claim must contain this value.
         issuer: When set, the token's ``iss`` claim must equal this value.
         **kwargs: Passed to ``BaseTool``.
+
+    Raises:
+        ValueError: If neither ``jwks_url`` nor ``jwks_json`` is given, or if
+            ``jwks_url`` breaks the rule above.
     """
 
     name: str = "jwt_validation"
