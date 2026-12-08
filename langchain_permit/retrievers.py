@@ -50,8 +50,11 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
 
     On every query it fetches from Permit the IDs of the ``resource_type`` resources
     the user may perform ``action`` on, and ANDs a filter matching those IDs on
-    ``id_field`` into the structured query the LLM builds. The vector store applies
-    that filter during the search. A user with no permitted resources gets no
+    ``id_field`` into the structured query the LLM builds. The store's
+    ``structured_query_translator`` turns that filter into the search's filter.
+    After the search, every returned document's ``id_field`` metadata is checked
+    against the permitted IDs; if any document is not permitted, the query raises
+    ``RuntimeError`` and returns nothing. A user with no permitted resources gets no
     documents, and neither the LLM nor the vector store is called.
 
     Only the async API is supported: ``ainvoke``, ``abatch``, ``astream`` and async
@@ -200,9 +203,10 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ) -> StructuredQuery:
         """Returns the query restricted to documents whose ``id_field`` is permitted.
 
-        The restriction is written in LangChain's filter language, so the vector
-        store's own translator turns it into a filter the store applies during the
-        search. A translator that cannot express it raises instead of searching.
+        The restriction is written in LangChain's filter language, and the
+        ``structured_query_translator`` turns it into the store's filter. A
+        translator that cannot express it raises instead of searching. The documents
+        the search returns are still checked against ``permitted_ids`` afterwards.
         """
         if not permitted_ids:
             raise RuntimeError(
@@ -254,7 +258,35 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
         new_query, search_kwargs = self._prepare_query(
             query, self._with_permitted_ids(structured_query, permitted_ids)
         )
-        return await self._aget_docs_with_query(new_query, search_kwargs)
+        docs = await self._aget_docs_with_query(new_query, search_kwargs)
+        self._raise_if_not_permitted(docs, permitted_ids)
+        return docs
+
+    def _raise_if_not_permitted(
+        self, docs: List[Document], permitted_ids: List[str]
+    ) -> None:
+        """Raises if any document's ``id_field`` is missing or not in ``permitted_ids``.
+
+        The message gives only a count and the store type, never document contents
+        or IDs, because those documents belong to resources the user may not access.
+        """
+        permitted = set(permitted_ids)
+        # Compared as text: stores such as PGVector match a numeric metadata ID
+        # against the string ID from Permit.
+        outside = sum(
+            1
+            for doc in docs
+            if doc.metadata.get(self.id_field) is None
+            or str(doc.metadata[self.id_field]) not in permitted
+        )
+        if outside:
+            raise RuntimeError(
+                f"{type(self.vectorstore).__name__} returned {outside} document(s) "
+                f"whose '{self.id_field}' metadata is missing or not permitted for "
+                "this user, so the store or its structured_query_translator did not "
+                "apply the permission filter. No documents were returned. Use a "
+                "structured_query_translator that builds a structured filter."
+            )
 
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun

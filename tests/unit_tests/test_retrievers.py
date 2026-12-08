@@ -63,14 +63,20 @@ def searches() -> List[Dict[str, Any]]:
 
 
 @pytest.fixture
-def chroma(searches: List[Dict[str, Any]]) -> Chroma:
+def results() -> List[Document]:
+    return []
+
+
+@pytest.fixture
+def chroma(searches: List[Dict[str, Any]], results: List[Document]) -> Chroma:
     # The real Chroma class, so LangChain picks its builtin Chroma translator;
-    # skipping __init__ means no chromadb client is needed.
+    # skipping __init__ means no chromadb client is needed. It ignores the filter
+    # and returns `results`.
     store = object.__new__(Chroma)
 
     def search(query: str, search_type: str, **kwargs: Any) -> List[Document]:
         searches.append(kwargs)
-        return [Document(page_content="hit")]
+        return list(results)
 
     async def asearch(query: str, search_type: str, **kwargs: Any) -> List[Document]:
         return search(query, search_type, **kwargs)
@@ -78,6 +84,10 @@ def chroma(searches: List[Dict[str, Any]]) -> Chroma:
     store.search = search
     store.asearch = asearch
     return store
+
+
+def doc(doc_id: Any, text: str = "text") -> Document:
+    return Document(page_content=text, metadata={"document_id": doc_id})
 
 
 def query_constructor(
@@ -177,6 +187,27 @@ async def test_custom_id_field_is_used_in_the_filter(chroma, searches):
     await retriever.ainvoke("cats")
 
     assert searches == [{"filter": {"resource_key": {"$eq": "d1"}}}]
+
+
+@pytest.mark.asyncio
+async def test_documents_inside_the_grant_are_returned(chroma, results):
+    results.extend([doc("d1"), doc(2)])
+    retriever = make_retriever(chroma, ["d1", "2"])
+
+    assert await retriever.ainvoke("cats") == [doc("d1"), doc(2)]
+
+
+@pytest.mark.asyncio
+async def test_store_returning_documents_outside_the_grant_raises(chroma, results):
+    results.extend(
+        [doc("d1"), doc("d2", "another user's text"), Document(page_content="no id")]
+    )
+    retriever = make_retriever(chroma, ["d1"])
+
+    with pytest.raises(RuntimeError, match=r"Chroma returned 2 document\(s\)") as error:
+        await retriever.ainvoke("cats")
+    assert "d2" not in str(error.value)
+    assert "another user's text" not in str(error.value)
 
 
 @pytest.mark.asyncio
