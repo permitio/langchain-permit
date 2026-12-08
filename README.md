@@ -343,6 +343,8 @@ Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `l
 - With the default query constructor, if the chat model's filter uses an attribute other than `id_field` and `resource_type`, or a comparator or operator that the store's translator does not support, the query raises LangChain's `OutputParserException` and runs no search.
 - If the retriever has no Permit client (no `api_key`, and not built with `from_permit_client`), the query raises `RuntimeError`.
 - An error from Permit's `get_user_permissions` is raised by the query.
+- With `langchain_community`'s `Neo4jVector`, a query raises a Neo4j error for a missing parameter when the chat model writes a filter and either the user has 10 or more permitted IDs or the filter joins 10 or more conditions with one `and` or `or`. The store renames the query's parameters incorrectly when it combines that many conditions.
+- With `langchain_community`'s `PGVector`, LangChain's translator writes operators without the `$` prefix the store expects. A query where the chat model writes a filter matches no documents, and with `use_jsonb=True` a query without one raises `ValueError` (`Invalid operator: in`). Use `langchain_postgres`'s `PGVector`, whose translator writes `$` operators.
 
 ### PermitEnsembleRetriever
 
