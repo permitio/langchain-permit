@@ -23,6 +23,7 @@ from langchain_community.query_constructors.timescalevector import (
     TimescaleVectorTranslator,
 )
 from langchain_community.query_constructors.vectara import VectaraTranslator
+from langchain_community.query_constructors.weaviate import WeaviateTranslator
 from langchain_community.vectorstores import Chroma
 from langchain_community.vectorstores.redis.schema import RedisModel
 from langchain_core.callbacks import BaseCallbackHandler
@@ -272,6 +273,7 @@ async def test_store_returning_documents_outside_the_grant_raises(chroma, result
             marks=pytest.mark.filterwarnings("ignore:This class is deprecated"),
         ),
         DatabricksVectorSearchTranslator,
+        WeaviateTranslator,
     ],
 )
 def test_translator_that_cannot_keep_the_permission_filter_is_refused(

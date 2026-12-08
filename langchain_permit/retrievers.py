@@ -51,9 +51,9 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
     """Maps the builtin translators that cannot keep the permission filter to why.
 
     The LLM writes the values and field names of its filter, so they must reach the
-    store as data. These translators splice them into a filter string, or merge
-    conditions by field name, so the LLM's filter can step outside the AND with the
-    permission filter.
+    store as data. These translators, or the store clients that take their output,
+    splice them into a filter string without escaping, or merge conditions by field
+    name, so the LLM's filter can step outside the AND with the permission filter.
     """
     from langchain_community.query_constructors.dashvector import (
         DashvectorTranslator,
@@ -76,6 +76,7 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
         TimescaleVectorTranslator,
     )
     from langchain_community.query_constructors.vectara import VectaraTranslator
+    from langchain_community.query_constructors.weaviate import WeaviateTranslator
 
     unescaped = "puts values and field names into a filter string without escaping"
     ungrouped = "joins AND and OR conditions without parentheses and " + unescaped
@@ -96,6 +97,10 @@ def _translators_that_lose_the_permission_filter() -> Dict[Type[Visitor], str]:
             "merges AND conditions into one dict keyed by field name, so the LLM's "
             "condition on the ID field replaces the permission filter"
         ),
+        WeaviateTranslator: (
+            "lets weaviate-client v3 put values into a GraphQL string without "
+            "escaping backslashes"
+        ),
     }
 
 
@@ -111,11 +116,12 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
     ``RuntimeError`` and returns nothing. A user with no permitted resources gets no
     documents, and neither the LLM nor the vector store is called.
 
-    Construction raises ``ValueError`` for the builtin translators that build the
-    store's filter as an unescaped or ungrouped string, or merge conditions by field
-    name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB,
-    Supabase, Redis, Timescale Vector, SAP HANA and Databricks Vector Search. Pass a
-    ``structured_query_translator`` of your own for those stores. It also raises
+    Construction raises ``ValueError`` for the builtin translators whose filter
+    reaches the store as an unescaped or ungrouped string, or that merge conditions
+    by field name: those of MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent
+    VectorDB, Supabase, Redis, Timescale Vector, SAP HANA, Databricks Vector Search
+    and Weaviate. Pass a ``structured_query_translator`` of your own for those
+    stores. It also raises
     ``ValueError`` if ``search_kwargs`` sets a key the translator writes on every
     query, such as ``filter``, because the permission filter would replace it.
 

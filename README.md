@@ -318,6 +318,7 @@ The store's self-query translator is one the retriever refuses. The chat model w
 | Timescale Vector | It lets the `timescale_vector` client put field names into SQL without escaping. |
 | SAP HANA | It lets HanaDB put field names into SQL without escaping. |
 | Databricks Vector Search | It merges AND conditions into one dict keyed by field name, so the chat model's condition on the ID field replaces the permission filter. |
+| Weaviate | It lets `weaviate-client` v3 put values into a GraphQL string without escaping backslashes. |
 
 For these stores, pass a `structured_query_translator` of your own that builds the filter as nested dicts or objects. A subclass of a refused translator is refused too.
 
