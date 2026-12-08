@@ -71,6 +71,8 @@ optional = true
 optional = true
 
 [tool.poetry.group.dev.dependencies]
+# 0.2.x is the last line that supports langchain-core 0.3.
+langchain-chroma = "^0.2.6"
 langchain-openai = "^0.3.5"
 
 [tool.poetry.group.test.dependencies]
