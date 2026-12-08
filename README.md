@@ -52,7 +52,7 @@ Python 3.11 to 3.13 is required: `langchain` 0.3, which this release uses, fails
 - **Every returned document must carry a permitted `id_field` value.** Otherwise the query raises `RuntimeError` and returns no documents. Migration: store each document's Permit resource instance key, as a string, under `id_field` (default `document_id`).
 - **`from_permit_client` takes only `permit_client` positionally, and does not call Permit.** The retriever fetches the user's permitted IDs at the start of each query, so a Permit error comes from the query. Migration: pass the other arguments by keyword, handle Permit errors around `ainvoke`, and drop any `initialize_allowed_ids()` call made before querying.
 - **A `PermitSelfQueryRetriever` built without `api_key` and without `from_permit_client` raises `RuntimeError` on every query.** Migration: pass `api_key`, or build the retriever with `from_permit_client`.
-- **`enable_limit=True` takes effect**: the chat model may set how many documents to return. Migration: leave `enable_limit` at `False` to keep the store's default number of results.
+- **`enable_limit=True` takes effect**: the default query constructor's prompt now offers the chat model a limit on the number of documents. Migration: none needed; with `False`, the prompt offers no limit.
 - **`PermitSelfQueryRetriever.api_key` is a pydantic `SecretStr`.** The constructor still accepts a string. Migration: read the key with `retriever.api_key.get_secret_value()`.
 - **`PermitEnsembleRetriever` is not usable in this release**; it is being reworked. Migration: use `PermitSelfQueryRetriever`.
 - **JWT validation requires an `exp` claim.** Migration: issue tokens with an `exp` claim.
@@ -268,7 +268,7 @@ asyncio.run(main())
 
 The retriever is async-only. Call `await retriever.ainvoke(query)`, `await retriever.abatch([...])`, or use it in an async chain such as `await (retriever | format_docs).ainvoke(query)`. The synchronous `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError`. Permit is queried on every call, so a change to the user's permissions applies to the next query.
 
-With `enable_limit=True`, the default query constructor lets the chat model set how many documents to return, and that number becomes the search's `k`. It is `False` by default.
+`enable_limit` decides whether the default query constructor's prompt offers the chat model a limit on the number of documents. It is `False` by default. A limit the model writes becomes the search's `k`, whatever the setting.
 
 If you already have a `Permit` client, build the retriever with the `from_permit_client` coroutine instead. Only `permit_client` may be passed positionally; pass the other arguments by keyword. It does not call Permit itself, and it always uses the default `id_field`:
 
