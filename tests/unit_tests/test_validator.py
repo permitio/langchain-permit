@@ -369,6 +369,13 @@ ATTACKER_JWKS = {"keys": [_jwk(OTHER_KEY)]}
             },
             id="middle-hop",
         ),
+        pytest.param(
+            {
+                JWKS_URL: "http://attacker.example\\@localhost/jwks.json",
+                "http://attacker.example/%5C@localhost/jwks.json": ATTACKER_JWKS,
+            },
+            id="backslash-before-userinfo",
+        ),
     ],
 )
 def test_jwks_redirect_through_plain_http_is_refused_before_it_is_followed(
