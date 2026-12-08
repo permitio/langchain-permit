@@ -89,7 +89,7 @@ class JWTValidator:
         if jwks_url and not _is_secure_jwks_url(jwks_url):
             raise ValueError(
                 "jwks_url must be a valid https URL; plain http is allowed only for "
-                "localhost"
+                "localhost and loopback addresses"
             )
         self.jwks_url = jwks_url
         self.jwks_json = jwks_json
@@ -103,7 +103,10 @@ class JWTValidator:
             response = requests.get(url, timeout=JWKS_TIMEOUT_SECONDS)
             for hop in (*response.history, response):
                 if not _is_secure_url(hop.url):
-                    raise ValueError("jwks_url redirected to a URL that is not https")
+                    raise ValueError(
+                        "jwks_url redirected to a URL that is neither https nor plain "
+                        "http to localhost or a loopback address"
+                    )
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:

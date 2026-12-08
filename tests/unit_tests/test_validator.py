@@ -250,7 +250,12 @@ def test_jwks_fetch_has_a_timeout(endpoint: FakeJWKSEndpoint) -> None:
     ],
 )
 def test_jwks_url_without_https_is_refused(url: str) -> None:
-    with pytest.raises(ValueError, match="https"):
+    refused = (
+        "jwks_url must be a valid https URL; plain http is allowed only for "
+        "localhost and loopback addresses"
+    )
+
+    with pytest.raises(ValueError, match=refused):
         JWTValidator(jwks_url=url)
 
 
@@ -331,8 +336,12 @@ def test_jwks_redirect_through_plain_http_is_refused(
 ) -> None:
     monkeypatch.setattr(HTTPAdapter, "send", FakeNetwork(routes).send)
     forged = _token(key=OTHER_KEY)
+    refused = (
+        "jwks_url redirected to a URL that is neither https nor plain http to "
+        "localhost or a loopback address"
+    )
 
-    with pytest.raises(ValueError, match="https"):
+    with pytest.raises(ValueError, match=refused):
         JWTValidator(jwks_url=JWKS_URL).validate(forged)
 
 
