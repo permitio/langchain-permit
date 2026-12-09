@@ -9,7 +9,8 @@ Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](http
 With this integration, you can:
 
 - Validate user tokens and ensure only authorized requests get access
-- Filter query results and documents by Permit’s policy logic (RBAC, ABAC, ReBAC)
+- Check whether a user may perform an action on a resource, using Permit’s policy logic (RBAC, ABAC, ReBAC)
+- Restrict retrieval to the documents that the user’s roles on resource instances allow
 - Embed Permit checks in a RAG pipeline or a chain/agent-based workflow
 
 ---
@@ -298,6 +299,7 @@ See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query
 For each query, the retriever calls Permit's `get_user_permissions` for `user` and `resource_type`. It keeps an instance when the response has an entry `<resource_type>:<instance key>` whose `permissions` include `<resource_type>:<action>`. So:
 
 - The action must be granted on resource instances. A role granted only at the tenant level appears as a tenant entry, such as `__tenant:default`, and gives no documents.
+- Only roles on resource instances count. Permissions that come from ABAC rules are not included, so a document that only an ABAC rule permits is not returned.
 - An empty response means no access. A `null` response, which a Permit PDP does not send, never leads to a search: depending on its form and the `permit` version, the query returns no documents or raises an error.
 - An entry whose instance key is empty or contains `:` grants nothing.
 
