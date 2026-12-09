@@ -298,7 +298,7 @@ See a complete script at `langchain_permit/examples/demo_scripts/demo_self_query
 For each query, the retriever calls Permit's `get_user_permissions` for `user` and `resource_type`. It keeps an instance when the response has an entry `<resource_type>:<instance key>` whose `permissions` include `<resource_type>:<action>`. So:
 
 - The action must be granted on resource instances. A role granted only at the tenant level appears as a tenant entry, such as `__tenant:default`, and gives no documents.
-- An empty or `null` response means no access.
+- An empty response means no access. A `null` response, which a Permit PDP does not send, never leads to a search: depending on its form and the `permit` version, the query returns no documents or raises an error.
 - An entry whose instance key is empty or contains `:` grants nothing.
 
 The permission filter and the check after the search compare only `id_field`, never a document's resource type. Every `id_field` value in the collection must therefore be an instance key of `resource_type`. If the user may `view` `my_resource:q3` and the collection also holds a document of another resource type whose `id_field` is `q3`, that document is returned too. Split a collection that mixes resource types whose keys can overlap, or use keys that are unique across those types.
