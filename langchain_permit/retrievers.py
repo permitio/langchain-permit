@@ -1,5 +1,4 @@
 import logging
-import os
 from typing import Any, Dict, List, Optional, Self, Tuple, Type
 
 from langchain.chains.query_constructor.base import (
@@ -7,14 +6,13 @@ from langchain.chains.query_constructor.base import (
     get_query_constructor_prompt,
 )
 from langchain.chains.query_constructor.schema import AttributeInfo
-from langchain.retrievers import EnsembleRetriever, SelfQueryRetriever
+from langchain.retrievers import SelfQueryRetriever
 from langchain_core.callbacks import (
     AsyncCallbackManagerForRetrieverRun,
     CallbackManagerForRetrieverRun,
 )
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseLanguageModel
-from langchain_core.retrievers import BaseRetriever
 from langchain_core.structured_query import (
     Comparator,
     Comparison,
@@ -25,14 +23,13 @@ from langchain_core.structured_query import (
     Visitor,
 )
 from langchain_core.vectorstores import VectorStore
-from permit import Context, Permit
+from permit import Permit
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     PrivateAttr,
     SecretStr,
-    field_validator,
     model_validator,
 )
 
@@ -509,157 +506,3 @@ class PermitSelfQueryRetriever(SelfQueryRetriever, BaseModel):
             "`await retriever.ainvoke(query)`, `abatch`, `astream`, or an async "
             "chain instead."
         )
-
-
-class PermitEnsembleRetriever(EnsembleRetriever, BaseModel):
-    """Not usable in this release; it is being reworked.
-
-    Use PermitSelfQueryRetriever.
-    """
-
-    # The ty: ignore comments in this class leave its type errors as they are:
-    # the class is being reworked and is not usable in this release.
-
-    # Instance configuration
-    api_key: SecretStr = Field(
-        default_factory=lambda: SecretStr(os.getenv("PERMIT_API_KEY", "")),
-        description="Permit.io API key",
-    )
-    pdp_url: Optional[str] = Field(
-        default_factory=lambda: os.getenv("PERMIT_PDP_URL"),
-        description="Optional PDP URL",
-    )
-    user: str = Field(..., description="User to check permissions for")
-    action: str = Field(..., description="Action being performed")
-    resource_type: str = Field(..., description="Type of resource being accessed")
-    retrievers: List[BaseRetriever] = Field(  # ty: ignore[incompatible-attribute-override]
-        ..., description="List of retrievers to ensemble"
-    )
-    weights: Optional[List[float]] = Field(  # ty: ignore[incompatible-attribute-override]
-        default=None, description="Optional weights for retrievers"
-    )
-
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True,
-        hide_input_in_errors=True,
-    )
-
-    @field_validator("api_key")
-    def validate_api_key(cls, v):
-        if not v:
-            raise ValueError(
-                "PERMIT_API_KEY must be provided either through environment variable "
-                "or directly"
-            )
-        return v
-
-    def __init__(self, **data):
-        # Initialize base EnsembleRetriever first
-        EnsembleRetriever.__init__(
-            self,
-            retrievers=data.get("retrievers", []),
-            weights=data.get("weights"),  # ty: ignore[invalid-argument-type]
-        )
-        # Initialize Pydantic BaseModel
-        BaseModel.__init__(self, **data)
-
-        # Create the Permit client
-        self._permit_client = _build_permit_client(self.api_key, self.pdp_url)
-
-    async def _filter_by_permissions(self, documents: List[Document]) -> List[Document]:
-        """Filter documents by permissions."""
-        # Extract document IDs
-        doc_ids = [doc.metadata.get("id") for doc in documents if "id" in doc.metadata]
-
-        if not doc_ids:
-            return []
-
-        try:
-            # Prepare resources for permission check
-            resources = [
-                {"id": doc_id, "type": self.resource_type} for doc_id in doc_ids
-            ]
-
-            # Check permissions through Permit.io
-            filtered_resources = await self._permit_client.filter_objects(
-                user=self.user,
-                action=self.action,
-                context=Context(),
-                resources=resources,
-            )
-
-            # Get allowed IDs
-            allowed_ids = {r["id"] for r in filtered_resources}
-
-            # Filter documents
-            return [doc for doc in documents if doc.metadata.get("id") in allowed_ids]
-
-        except Exception as e:
-            raise RuntimeError(f"Permission filtering failed: {str(e)}")
-
-    async def _aget_relevant_documents(  # ty: ignore[incompatible-method-override]
-        self, query: str, *, run_manager: CallbackManagerForRetrieverRun, **kwargs: Any
-    ) -> List[Document]:
-        """Get relevant documents from ensemble and filter by permissions."""
-        # Start retrieval process
-        run_manager.on_retriever_start(  # ty: ignore[missing-attribute]
-            query,
-            {
-                "retriever_type": self.__class__.__name__,
-                "num_retrievers": len(self.retrievers),
-                "resource_type": self.resource_type,
-                "action": self.action,
-            },
-        )
-
-        try:
-            # Get documents from ensemble retrievers
-            docs = await super()._aget_relevant_documents(
-                query,
-                run_manager=run_manager,  # ty: ignore[invalid-argument-type]
-                **kwargs,
-            )
-
-            run_manager.on_event(  # ty: ignore[missing-attribute]
-                "ensemble_retrieval_complete", {"retrieved_count": len(docs)}
-            )
-
-            # Apply permission filtering
-            filtered_docs = await self._filter_by_permissions(docs)
-
-            run_manager.on_retriever_end(
-                filtered_docs,
-                {  # ty: ignore[too-many-positional-arguments]
-                    "initial_count": len(docs),
-                    "permitted_count": len(filtered_docs),
-                    "filtered_out": len(docs) - len(filtered_docs),
-                },
-            )
-
-            return filtered_docs
-
-        except Exception as e:
-            run_manager.on_retriever_error(
-                f"{e.__class__.__name__}: {str(e)}"  # ty: ignore[invalid-argument-type]
-            )
-            raise
-
-    def get_relevant_documents(
-        self,
-        query: str,
-        *,
-        run_manager: Optional[CallbackManagerForRetrieverRun] = None,
-        **kwargs: Any,
-    ) -> List[Document]:
-        """Synchronous entry point that wraps the async retrieval."""
-        import asyncio
-
-        try:
-            # Attempt to use asyncio.run() if no event loop is running.
-            return asyncio.run(self._aget_relevant_documents(query, **kwargs))
-        except RuntimeError:
-            # If there's an active event loop, fall back to get_event_loop().
-            loop = asyncio.get_event_loop()
-            return loop.run_until_complete(
-                self._aget_relevant_documents(query, **kwargs)
-            )

@@ -49,10 +49,7 @@ from langchain_core.vectorstores import VectorStore
 from permit import Permit
 from pydantic import ValidationError
 
-from langchain_permit.retrievers import (
-    PermitEnsembleRetriever,
-    PermitSelfQueryRetriever,
-)
+from langchain_permit.retrievers import PermitSelfQueryRetriever
 
 RESOURCE_TYPE = "document"
 ACTION = "read"
@@ -609,28 +606,8 @@ def test_api_key_builds_a_permit_client(chroma, pdp_url):
     assert client.config.pdp == (pdp_url or Permit(token="permit-key").config.pdp)
 
 
-def ensemble_with_key_from_env(store: Chroma) -> PermitEnsembleRetriever:
-    # PermitEnsembleRetriever() cannot build the model yet, so skip validation;
-    # api_key still comes from its PERMIT_API_KEY default.
-    return PermitEnsembleRetriever.model_construct(
-        user="user-1",
-        action=ACTION,
-        resource_type=RESOURCE_TYPE,
-        retrievers=[make_retriever(store, ["d1"])],
-    )
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        lambda store: make_retriever(store, None, api_key=SECRET),
-        ensemble_with_key_from_env,
-    ],
-    ids=["self_query", "ensemble"],
-)
-def test_api_key_is_masked_in_repr_and_model_dump(chroma, build, monkeypatch):
-    monkeypatch.setenv("PERMIT_API_KEY", SECRET)
-    retriever = build(chroma)
+def test_api_key_is_masked_in_repr_and_model_dump(chroma):
+    retriever = make_retriever(chroma, None, api_key=SECRET)
 
     assert SECRET not in repr(retriever)
     assert SECRET not in str(retriever.model_dump())

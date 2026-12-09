@@ -25,9 +25,6 @@ With this integration, you can:
 3. **PermitSelfQueryRetriever**  
    A self-querying retriever that uses an LLM to parse a user’s natural language query, asks Permit which documents the user may access, and restricts the vector store search to those documents.
 
-4. **PermitEnsembleRetriever**  
-   `PermitEnsembleRetriever` is not usable in this release; it is being reworked. Use `PermitSelfQueryRetriever`.
-
 ---
 
 ## Installation
@@ -54,7 +51,7 @@ Python 3.11 to 3.13 is required: `langchain` 0.3, which this release uses, fails
 - **A `PermitSelfQueryRetriever` built without `api_key` and without `from_permit_client` raises `RuntimeError` on every query.** Migration: pass `api_key`, or build the retriever with `from_permit_client`.
 - **`enable_limit=True` takes effect**: the default query constructor's prompt now offers the chat model a limit on the number of documents. Migration: none needed; with `False`, the prompt offers no limit.
 - **`PermitSelfQueryRetriever.api_key` is a pydantic `SecretStr`.** The constructor still accepts a string. Migration: read the key with `retriever.api_key.get_secret_value()`.
-- **`PermitEnsembleRetriever` is not usable in this release**; it is being reworked. Migration: use `PermitSelfQueryRetriever`.
+- **`PermitEnsembleRetriever` is removed.** It could not be constructed in 0.1.x: its constructor raised `ValidationError`. Migration: use `PermitSelfQueryRetriever`.
 - **JWT validation requires an `exp` claim.** Migration: issue tokens with an `exp` claim.
 - **`jwks_url` must use https**, or plain http to `localhost` or a loopback address. The rule is checked on the URL as `requests` sends it and on every redirect target before it is requested, and any other URL raises `ValueError`. At most 5 redirects are followed. Plain http must also bypass any proxy: when `HTTP_PROXY` or `ALL_PROXY` (in either case) or the system proxy settings give `requests` a proxy for the URL, the fetch raises `ValueError` unless `NO_PROXY` names the host. Migration: serve the JWKS over https, or pass the key set as `jwks_json`; for a plain-http URL behind a proxy, add its host to `NO_PROXY`.
 - **Each tool caches the JWKS for 5 minutes and starts at most one fetch every 30 seconds**, failed fetches included. A token with an unknown `kid` makes it fetch the JWKS again once 30 seconds have passed since the last fetch, and for 30 seconds after a failed fetch, the first one included, a validation that needs the JWKS fails without fetching. Migration: publish a new signing key in the JWKS at least 30 seconds before issuing tokens signed with it, and create a new tool to stop accepting a removed key before the cached copy expires.
@@ -346,10 +343,6 @@ Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `l
 - An error from Permit's `get_user_permissions` is raised by the query.
 - With `langchain_community`'s `Neo4jVector`, a query raises a Neo4j error for a missing parameter when the chat model writes a filter and either the user has 10 or more permitted IDs or the filter joins 10 or more conditions with one `and` or `or`. The store renames the query's parameters incorrectly when it combines that many conditions.
 - With `langchain_community`'s `PGVector`, LangChain's translator writes operators without the `$` prefix the store expects. A query where the chat model writes a filter matches no documents, and with `use_jsonb=True` a query without one raises `ValueError` (`Invalid operator: in`). Use `langchain_postgres`'s `PGVector`, whose translator writes `$` operators.
-
-### PermitEnsembleRetriever
-
-`PermitEnsembleRetriever` is not usable in this release; it is being reworked. Use `PermitSelfQueryRetriever`.
 
 ## Requirements
 
