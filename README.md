@@ -213,7 +213,7 @@ If the user may not access any instance, it returns no documents and runs no sea
 
 What it needs:
 
-- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The retriever also refuses some stores' translators; see "Construction errors" below. The demo uses Chroma.
+- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The retriever also refuses some stores' translators; see "Construction errors" below. With `langchain_postgres`'s `PGVector`, create the store with an async engine; see "Query errors" below. The demo uses Chroma.
 - **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
 - **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string. Every document needs it: a returned document without it makes the query raise `RuntimeError`.
 - **Permissions granted on resource instances.** See "Which permissions count" below.
@@ -346,7 +346,7 @@ Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `l
 - If the retriever has no Permit client (no `api_key`, and not built with `from_permit_client`), the query raises `RuntimeError`.
 - An error from Permit's `get_user_permissions` is raised by the query.
 - With `langchain_community`'s `Neo4jVector`, a query raises a Neo4j error for a missing parameter when the chat model writes a filter and either the user has 10 or more permitted IDs or the filter joins 10 or more conditions with one `and` or `or`. The store renames the query's parameters incorrectly when it combines that many conditions.
-- With `langchain_community`'s `PGVector`, LangChain's translator writes operators without the `$` prefix the store expects. A query where the chat model writes a filter matches no documents, and with `use_jsonb=True` a query without one raises `ValueError` (`Invalid operator: in`). Use `langchain_postgres`'s `PGVector`, whose translator writes `$` operators.
+- With `langchain_community`'s `PGVector`, LangChain's translator writes operators without the `$` prefix the store expects. A query where the chat model writes a filter matches no documents, and with `use_jsonb=True` a query without one raises `ValueError` (`Invalid operator: in`). Use `langchain_postgres`'s `PGVector`, whose translator writes `$` operators. Create it with an async engine, because this retriever searches only through the store's async methods: pass an `AsyncEngine` as `connection`, or `async_mode=True` with a connection string for an async driver. With a sync engine, the default, every search fails, with `AssertionError` for the default `search_type`.
 
 ## Requirements
 
