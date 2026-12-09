@@ -5,7 +5,7 @@ build-backend = "poetry.core.masonry.api"
 [project]
 name = "langchain-permit"
 version = "0.2.0"
-description = "Access control tools and retrievers for LangChain."
+description = "Access control tools and a retriever for LangChain."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11,<4.0"

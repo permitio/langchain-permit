@@ -10,7 +10,7 @@ Include what you can of:
 - the `langchain-permit` version, or the commit;
 - the component: `PermitSelfQueryRetriever`, the tools in `langchain_permit/tools.py`, or a workflow
   under `.github/`;
-- for a retriever, the vector store and the `langchain` and `langchain-core` versions;
+- for the retriever, the vector store and the `langchain` and `langchain-core` versions;
 - the steps to reproduce, and what an attacker gains, such as reading documents another user or
   tenant is not permitted to see.
 
