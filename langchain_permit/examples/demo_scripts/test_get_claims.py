@@ -1,10 +1,19 @@
+"""Read the claims of a JWT without verifying it, through JWTValidator.get_claims."""
+
+# The demo prints its results.
+# ruff: noqa: T201
+
 from langchain_permit.validator import JWTValidator
-# Test cases for get_claims
+
 print("\nTesting get_claims method")
 
 # Case 1: Valid token provided
 print("\nCase 1: Valid token provided")
-valid_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+valid_token = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+    "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ."
+    "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+)
 validator = JWTValidator()
 try:
     claims = validator.get_claims(valid_token)
@@ -42,7 +51,11 @@ except ValueError as e:
 
 # Case 5: Expired token (claims extraction only)
 print("\nCase 5: Expired token")
-expired_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE1MTYyMzkwMjN9.XbPfbIHMI6arZ3Y922BhjWgQzWXcXNrz0ogtVhfEd2o"
+expired_token = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+    "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE1MTYyMzkwMjN9."
+    "XbPfbIHMI6arZ3Y922BhjWgQzWXcXNrz0ogtVhfEd2o"
+)
 try:
     claims = validator.get_claims(expired_token)
     print("Claims from expired token:", claims)

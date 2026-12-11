@@ -1,6 +1,12 @@
-from langchain_permit.validator import JWTValidator
-from langchain_permit.tools import LangchainJWTValidationTool
+# The demo prints its results.
+# ruff: noqa: T201
+
 import json
+from pathlib import Path
+
+from langchain_permit.validator import JWTValidator
+
+JWKS_FILE = Path(__file__).resolve().parent.parent / "config" / "jwks.json"
 
 # Case 1: Fetch JWKs from URL
 print("Testing Case 1: Fetch JWKs from URL")
@@ -17,13 +23,13 @@ except ValueError as e:
 # Case 2: Use JWKs from JSON file
 print("\nTesting Case 2: Use JWKs from JSON file")
 try:
-    with open("examples/config/jwks.json", "r") as f:
+    with JWKS_FILE.open() as f:
         jwks_from_file = json.load(f)
     validator_with_json = JWTValidator(jwks_json=jwks_from_file)
     jwks_from_json_result = validator_with_json._fetch_jwks()
     print("JWKs from JSON file:", jwks_from_json_result)
 except FileNotFoundError:
-    print("Error: jwks.json file not found")
+    print(f"Error: {JWKS_FILE} not found")
 except json.JSONDecodeError:
     print("Error: Invalid JSON format in jwks.json")
 except ValueError as e:
@@ -43,7 +49,8 @@ except ValueError as e:
 # Case 4: Invalid JWKs URL
 print("\nTesting Case 4: Invalid JWKs URL")
 validator_invalid_url = JWTValidator(
-    jwks_url="http://invalid-url.example.com/jwks.json")
+    jwks_url="https://invalid-url.example.com/jwks.json"
+)
 try:
     jwks_invalid_url = validator_invalid_url._fetch_jwks()
     print("JWKs from invalid URL:", jwks_invalid_url)
