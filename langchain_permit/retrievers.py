@@ -1,12 +1,12 @@
 import logging
 from typing import Any, Dict, List, Optional, Self, Tuple, Type
 
-from langchain.chains.query_constructor.base import (
+from langchain_classic.chains.query_constructor.base import (
     StructuredQueryOutputParser,
     get_query_constructor_prompt,
 )
-from langchain.chains.query_constructor.schema import AttributeInfo
-from langchain.retrievers import SelfQueryRetriever
+from langchain_classic.chains.query_constructor.schema import AttributeInfo
+from langchain_classic.retrievers import SelfQueryRetriever
 from langchain_core.callbacks import (
     AsyncCallbackManagerForRetrieverRun,
     CallbackManagerForRetrieverRun,

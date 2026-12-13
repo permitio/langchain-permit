@@ -445,18 +445,14 @@ async def test_async_entry_points_apply_the_permission_filter(chroma, searches):
     assert searches == [{"filter": {"document_id": {"$eq": "d1"}}}] * 4
 
 
-@pytest.mark.filterwarnings(
-    "ignore:The method `BaseRetriever.get_relevant_documents` was deprecated"
-)
 @pytest.mark.parametrize(
     "call",
     [
         lambda retriever: retriever.invoke("cats"),
         lambda retriever: retriever.batch(["cats"]),
         lambda retriever: list(retriever.stream("cats")),
-        lambda retriever: retriever.get_relevant_documents("cats"),
     ],
-    ids=["invoke", "batch", "stream", "get_relevant_documents"],
+    ids=["invoke", "batch", "stream"],
 )
 def test_sync_entry_points_raise_instead_of_searching(chroma, searches, call):
     retriever = make_retriever(chroma, ["d1"])
