@@ -34,7 +34,16 @@ With this integration, you can:
 pip install langchain-permit
 ```
 
-Python 3.11 to 3.13 is required: `langchain` 0.3, which this release uses, fails to import on Python 3.14 and newer. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
+Python 3.11 to 3.13 is supported; CI tests 3.11 and 3.13. The package runs on LangChain 1.x: `langchain-core` 1.x, `langchain-classic` (where LangChain 1.0 moved `SelfQueryRetriever`) and `langchain-community` 0.4.1 are installed with it. The [Permit SDK](https://docs.permit.io/sdk/python/quickstart-python/) (`permit`), `lark`, `requests` and `pyjwt` are installed with the package.
+
+## Upgrading from 0.2.x
+
+0.3.0 moves to LangChain 1.x. The API of the tools and the retriever is unchanged.
+
+- **LangChain 1.x is required**: `langchain-core>=1.2.22,<2`, `langchain-classic>=1.0.7,<2`, `langchain-community` 0.4.1 and `langchain-text-splitters>=1.1.2,<2`. 0.2.x required the 0.3 lines, whose advisories are fixed only in 1.x. Migration: move your app to LangChain 1.x, and your integration packages to their 1.x lines (for example `langchain-openai>=1.1.14`, `langchain-chroma>=1.1`).
+- **`langchain` is no longer a dependency.** LangChain 1.0 moved `SelfQueryRetriever` and the query constructor to `langchain-classic`, which the package now uses. Migration: none, unless your app imported `langchain` through this package; then add it to your own dependencies.
+- **`langchain-community` is held at 0.4.1.** 0.4.2 removed `DatabricksVectorSearch`, which `langchain-classic`'s self-query translator lookup still imports, so with 0.4.2 every vector store fails to build a retriever unless you pass a `structured_query_translator`. Migration: none; a resolver picks 0.4.1. `langchain-community` also warns on import that it is being sunset.
+- **`get_relevant_documents` is gone**, from every LangChain retriever: `langchain-core` 1.x removed it. Migration: use `await retriever.ainvoke(query)`.
 
 ## Upgrading from 0.1.x
 
@@ -43,7 +52,7 @@ Python 3.11 to 3.13 is required: `langchain` 0.3, which this release uses, fails
 - **Python 3.11 to 3.13 is required.** 0.1.x allowed Python 3.9. Migration: run on Python 3.11, 3.12 or 3.13.
 - **The Permit SDK 3.x is required** (`permit>=3.0.1,<4`); 0.1.x used 2.x. Migration: upgrade `permit` to 3.0.1 or newer.
 - **Fewer packages are installed.** `langchain-openai`, `langchain-chroma`, `chromadb`, `openai`, `tiktoken`, `unstructured`, `libmagic`, `python-dotenv`, `jwcrypto` and `langchain-tests` are no longer dependencies. Migration: install the ones your app imports, for example `pip install langchain-openai langchain-chroma`.
-- **`PermitSelfQueryRetriever.invoke` is no longer a coroutine.** In 0.1.x, `await retriever.invoke(query)` ran the query. `invoke` is now LangChain's synchronous method and, like `batch`, `stream` and `get_relevant_documents`, raises `NotImplementedError` without searching. Migration: use `await retriever.ainvoke(query)`, `abatch`, `astream` or an async chain.
+- **`PermitSelfQueryRetriever.invoke` is no longer a coroutine.** In 0.1.x, `await retriever.invoke(query)` ran the query. `invoke` is now LangChain's synchronous method and, like `batch` and `stream`, raises `NotImplementedError` without searching. Migration: use `await retriever.ainvoke(query)`, `abatch`, `astream` or an async chain.
 - **A `structured_query_translator` you pass must subclass `langchain_core.structured_query.Visitor`.** Any other object raises `ValueError` at construction. Migration: subclass `Visitor`, or use one of LangChain's translators, such as `ChromaTranslator`.
 - **The translators of 12 stores are refused.** Construction raises `ValueError` for MyScale, DashVector, DeepLake, Vectara, Milvus, Tencent VectorDB, Supabase, Redis, Timescale Vector, SAP HANA, Databricks Vector Search and Weaviate. Migration: pass a `structured_query_translator` of your own that builds the filter as nested dicts or objects; see "Construction errors" under PermitSelfQueryRetriever.
 - **`search_kwargs` may not set a key the translator writes**, such as `filter` with Chroma, or a key that makes the store ignore or replace the permission filter, such as `boolean_filter` with OpenSearch; construction raises `ValueError`. Migration: express that restriction in a custom `query_constructor` or through an option of the vector store; see "Construction errors" under PermitSelfQueryRetriever.
@@ -266,7 +275,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The retriever is async-only. Call `await retriever.ainvoke(query)`, `await retriever.abatch([...])`, or use it in an async chain such as `await (retriever | format_docs).ainvoke(query)`. The synchronous `invoke`, `batch`, `stream` and `get_relevant_documents` raise `NotImplementedError`. Permit is queried on every call, so a change to the user's permissions applies to the next query.
+The retriever is async-only. Call `await retriever.ainvoke(query)`, `await retriever.abatch([...])`, or use it in an async chain such as `await (retriever | format_docs).ainvoke(query)`. The synchronous `invoke`, `batch` and `stream` raise `NotImplementedError`. Permit is queried on every call, so a change to the user's permissions applies to the next query.
 
 `enable_limit` decides whether the default query constructor's prompt offers the chat model a limit on the number of documents. It is `False` by default. A limit the model writes becomes the search's `k`, whatever the setting.
 
@@ -352,7 +361,7 @@ Keys that only narrow the search or tune its ranking, such as `k`, `fetch_k`, `l
 
 1. Python 3.11 to 3.13
 2. [Permit.io](https://app.permit.io/) Account
-3. [LangChain](https://python.langchain.com/docs/introduction/) 0.3 (`langchain` and `langchain-core` 0.3.x are installed with the package)
+3. [LangChain](https://python.langchain.com/docs/introduction/) 1.x (`langchain-core`, `langchain-classic` and `langchain-community` are installed with the package)
 
 ## Security
 
