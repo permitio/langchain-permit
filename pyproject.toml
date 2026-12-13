@@ -71,7 +71,6 @@ optional = true
 optional = true
 
 [tool.poetry.group.dev.dependencies]
-langchain-chroma = "^1.1.0"
 # Floor for the SSRF advisory in image token counting, fixed in 1.1.14.
 langchain-openai = "^1.1.14"
 

@@ -34,6 +34,7 @@ from langchain_community.vectorstores import (
 from langchain_community.vectorstores.redis.schema import RedisModel
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_core.runnables import RunnableLambda
@@ -45,10 +46,13 @@ from langchain_core.structured_query import (
     StructuredQuery,
     Visitor,
 )
-from langchain_core.vectorstores import VectorStore
+from langchain_core.vectorstores import InMemoryVectorStore, VectorStore
 from permit import Permit
 from pydantic import ValidationError
 
+from langchain_permit.examples.demo_scripts.in_memory_translator import (
+    InMemoryTranslator,
+)
 from langchain_permit.retrievers import PermitSelfQueryRetriever
 
 RESOURCE_TYPE = "document"
@@ -228,6 +232,58 @@ async def test_in_filter_is_used_when_the_store_supports_it(chroma, searches):
     await retriever.ainvoke("cats")
 
     assert searches == [{"filter": {"document_id": {"$in": ["d1", "d2"]}}}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("llm_filter", "expected"),
+    [
+        (None, ["d1", "d3"]),
+        (Comparison(comparator=Comparator.EQ, attribute="topic", value="cats"), ["d1"]),
+        (Comparison(comparator=Comparator.EQ, attribute="document_id", value="d2"), []),
+    ],
+    ids=["permitted_only", "llm_filter_narrows", "llm_filter_cannot_widen"],
+)
+async def test_in_memory_store_with_the_demo_translator_searches_permitted_ids(
+    llm_filter, expected
+):
+    # The README's and the demo's setup: a real InMemoryVectorStore, filtered through
+    # the demo's InMemoryTranslator.
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=16))
+    await store.aadd_documents(
+        [
+            Document(
+                page_content="cats", metadata={"document_id": "d1", "topic": "cats"}
+            ),
+            Document(
+                page_content="cats", metadata={"document_id": "d2", "topic": "cats"}
+            ),
+            Document(
+                page_content="dogs", metadata={"document_id": "d3", "topic": "dogs"}
+            ),
+        ]
+    )
+    retriever = make_retriever(
+        store,
+        ["d1", "d3"],
+        structured_query_translator=InMemoryTranslator(),
+        query_constructor=query_constructor(filter=llm_filter),
+        search_kwargs={"k": 10},
+    )
+
+    found = await retriever.ainvoke("cats")
+
+    assert sorted(d.metadata["document_id"] for d in found) == expected
+
+
+def test_demo_translator_refuses_what_it_does_not_offer():
+    query = StructuredQuery(
+        query="cats",
+        filter=Comparison(comparator=Comparator.NE, attribute="topic", value="dogs"),
+        limit=None,
+    )
+    with pytest.raises(ValueError, match="disallowed comparator"):
+        InMemoryTranslator().visit_structured_query(query)
 
 
 @pytest.mark.asyncio

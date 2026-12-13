@@ -40,7 +40,7 @@ Python 3.11 to 3.13 is supported; CI tests 3.11 and 3.13. The package runs on La
 
 0.3.0 moves to LangChain 1.x. The API of the tools and the retriever is unchanged.
 
-- **LangChain 1.x is required**: `langchain-core>=1.2.22,<2`, `langchain-classic>=1.0.7,<2`, `langchain-community` 0.4.1 and `langchain-text-splitters>=1.1.2,<2`. 0.2.x required the 0.3 lines, whose advisories are fixed only in 1.x. Migration: move your app to LangChain 1.x, and your integration packages to their 1.x lines (for example `langchain-openai>=1.1.14`, `langchain-chroma>=1.1`).
+- **LangChain 1.x is required**: `langchain-core>=1.2.22,<2`, `langchain-classic>=1.0.7,<2`, `langchain-community` 0.4.1 and `langchain-text-splitters>=1.1.2,<2`. 0.2.x required the 0.3 lines, whose advisories are fixed only in 1.x. Migration: move your app to LangChain 1.x, and your integration packages to their 1.x lines (for example `langchain-openai>=1.1.14`).
 - **`langchain` is no longer a dependency.** LangChain 1.0 moved `SelfQueryRetriever` and the query constructor to `langchain-classic`, which the package now uses. Migration: none, unless your app imported `langchain` through this package; then add it to your own dependencies.
 - **`langchain-community` is held at 0.4.1.** 0.4.2 removed `DatabricksVectorSearch`, which `langchain-classic`'s self-query translator lookup still imports, so with 0.4.2 every vector store fails to build a retriever unless you pass a `structured_query_translator`. Migration: none; a resolver picks 0.4.1. `langchain-community` also warns on import that it is being sunset.
 - **`get_relevant_documents` is gone**, from every LangChain retriever: `langchain-core` 1.x removed it. Migration: use `await retriever.ainvoke(query)`.
@@ -222,24 +222,50 @@ If the user may not access any instance, it returns no documents and runs no sea
 
 What it needs:
 
-- **A vector store with a LangChain self-query translator**, such as Chroma (`langchain-chroma`). FAISS has none: building the retriever on it fails with `Self query retriever with Vector Store type ... not supported`. The retriever also refuses some stores' translators; see "Construction errors" below. With `langchain_postgres`'s `PGVector`, create the store in async mode; see "Query errors" below. The demo uses Chroma.
+- **A vector store with a self-query translator.** LangChain ships translators for stores such as Chroma, PGVector and Pinecone. It has none for `InMemoryVectorStore` or FAISS: building the retriever on them fails with `Self query retriever with Vector Store type ... not supported` unless you pass a `structured_query_translator`. The example below and the demo use `InMemoryVectorStore` with a small translator of their own (`InMemoryTranslator`, in `langchain_permit/examples/demo_scripts/in_memory_translator.py`). The retriever also refuses some stores' translators; see "Construction errors" below. With `langchain_postgres`'s `PGVector`, create the store in async mode; see "Query errors" below.
 - **A chat model** for `llm`. The example below uses OpenAI and needs `OPENAI_API_KEY`.
 - **The resource key in each document's metadata.** `id_field` (default `document_id`) names the metadata field whose value must equal the document's resource instance key in Permit; store it as a string. Every document needs it: a returned document without it makes the query raise `RuntimeError`.
 - **Permissions granted on resource instances.** See "Which permissions count" below.
 - Python 3.11 to 3.13, and `lark`, which `langchain-permit` installs.
 
 ```bash
-pip install langchain-permit langchain-chroma langchain-openai
+pip install langchain-permit langchain-openai
 ```
 
 ```python
 import asyncio
 import os
 
-from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.structured_query import Comparator, Operator, Visitor
+from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_permit.retrievers import PermitSelfQueryRetriever
+
+
+class InMemoryTranslator(Visitor):
+    """Turns the structured filter into the function InMemoryVectorStore filters with."""
+
+    allowed_comparators = (Comparator.EQ, Comparator.IN)
+    allowed_operators = (Operator.AND, Operator.OR)
+
+    def visit_comparison(self, comparison):
+        self._validate_func(comparison.comparator)
+        field, value = comparison.attribute, comparison.value
+        if comparison.comparator == Comparator.IN:
+            return lambda doc: doc.metadata.get(field) in value
+        return lambda doc: doc.metadata.get(field) == value
+
+    def visit_operation(self, operation):
+        self._validate_func(operation.operator)
+        parts = [argument.accept(self) for argument in operation.arguments]
+        combine = all if operation.operator == Operator.AND else any
+        return lambda doc: combine(part(doc) for part in parts)
+
+    def visit_structured_query(self, structured_query):
+        if structured_query.filter is None:
+            return structured_query.query, {}
+        return structured_query.query, {"filter": structured_query.filter.accept(self)}
 
 
 async def main() -> None:
@@ -252,7 +278,7 @@ async def main() -> None:
             page_content="Beta file with info on dogs", metadata={"document_id": "doc2"}
         ),
     ]
-    vectorstore = Chroma.from_documents(
+    vectorstore = InMemoryVectorStore.from_documents(
         docs, OpenAIEmbeddings(model="text-embedding-3-small")
     )
     chat_model = ChatOpenAI(model="gpt-6-luna")  # any LangChain chat model
@@ -266,6 +292,7 @@ async def main() -> None:
         id_field="document_id",  # the default
         llm=chat_model,
         vectorstore=vectorstore,
+        structured_query_translator=InMemoryTranslator(),
     )
 
     for doc in await retriever.ainvoke("Which docs talk about cats?"):

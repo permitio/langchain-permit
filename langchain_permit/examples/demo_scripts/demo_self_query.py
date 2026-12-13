@@ -1,8 +1,8 @@
-"""Query a Chroma store through PermitSelfQueryRetriever.
+"""Query an in-memory vector store through PermitSelfQueryRetriever.
 
 Needs Python 3.11 to 3.13 and `lark`, which langchain-permit installs. Install with:
 
-    pip install langchain-permit langchain-chroma langchain-openai
+    pip install langchain-permit langchain-openai
 
 Environment variables:
     PERMIT_API_KEY     Permit API key (required)
@@ -10,8 +10,9 @@ Environment variables:
     OPENAI_API_KEY     used by the chat model and the embeddings (required)
     OPENAI_CHAT_MODEL  OpenAI chat model that parses the query (default: gpt-6-luna)
 
-The store is Chroma because the retriever can only filter on vector stores that have a
-LangChain self-query translator, and FAISS has none.
+The store is LangChain's InMemoryVectorStore. The retriever restricts the search
+through the store's self-query translator, and LangChain has none for
+InMemoryVectorStore, so the demo passes InMemoryTranslator (in_memory_translator.py).
 
 In Permit, USER needs the ACTION permission on RESOURCE_TYPE instances whose keys are
 the `document_id` values below.
@@ -23,10 +24,13 @@ the `document_id` values below.
 import asyncio
 import os
 
-from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
+from langchain_permit.examples.demo_scripts.in_memory_translator import (
+    InMemoryTranslator,
+)
 from langchain_permit.retrievers import PermitSelfQueryRetriever
 
 # The user to filter the results for (synced to Permit's PDP).
@@ -51,7 +55,7 @@ async def main() -> None:
 
     # 2. Build a small in-memory vector store.
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
-    vectorstore = Chroma.from_documents(docs, embeddings)
+    vectorstore = InMemoryVectorStore.from_documents(docs, embeddings)
 
     # 3. Initialize the PermitSelfQueryRetriever. The chat model turns the question into
     #    a structured filter; the retriever adds the user's permitted IDs to it.
@@ -65,6 +69,7 @@ async def main() -> None:
         id_field=ID_FIELD,
         llm=chat_model,
         vectorstore=vectorstore,
+        structured_query_translator=InMemoryTranslator(),
     )
 
     # 4. Make a query.
