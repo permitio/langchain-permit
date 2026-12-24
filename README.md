@@ -1,5 +1,11 @@
 # LangChain Permit Integration
 
+> [!IMPORTANT]
+> **This repository has moved to [permitio/integrations](https://github.com/permitio/integrations/tree/main/langchain-permit).** It is archived and gets no
+> more updates. The package is still called `langchain-permit`, and new versions are released from the
+> `langchain-permit` folder there. Open issues and pull requests in
+> [permitio/integrations](https://github.com/permitio/integrations).
+
 Combine [LangChain](https://github.com/hwchase17/langchain) and [Permit.io](https://permit.io/) to add access control and permission checks to your LLM applications. This package offers:
 
 - **LangChain Tools** for JWT validation and direct permission checks
